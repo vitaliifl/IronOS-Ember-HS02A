@@ -10,6 +10,12 @@ Open-source firmware for the FNIRSI HS-02A soldering iron with a new colour inte
 > - **The author accepts no responsibility for installing or using it.** It comes without any warranty. Any damage to the iron, charger, workpiece, property or health is at your own risk.
 > - A soldering iron is a heater. Do not leave it powered unattended.
 
+![Ready screen on a real iron](docs/ember/photo_ready.jpg)
+
+![Heating on a real iron](docs/ember/photo_heating.jpg)
+
+![Menu on a real iron](docs/ember/photo_menu.jpg)
+
 ![Main screens](docs/ember/main_en.png)
 
 ![Calibration, auto-tune and protections](docs/ember/service_en.png)
@@ -19,7 +25,7 @@ Open-source firmware for the FNIRSI HS-02A soldering iron with a new colour inte
 ![Menus](docs/ember/menu_en.png)
 </details>
 
-*Pictures are rendered from the interface code on a computer, not photographed. Values are examples.*
+*The photos show a real HS-02A. The flat screen sheets are rendered from the interface code, and their values are examples.*
 
 ## Installing
 
