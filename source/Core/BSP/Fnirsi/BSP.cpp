@@ -106,6 +106,52 @@ static void switchToFastPWM(void) {
 }
 
 #ifdef EMBER_UI
+#include "LoadMeter.hpp"
+#include "n32l40x_dma.h"
+#include "n32l40x_tim.h"
+static volatile Hs02Load lastLoad   = {0, 0, 0, 0};
+volatile uint8_t         hs02RawDuty = 0; // tip test: exact TIM1 compare value used instead of the scaled one
+
+// Runs every millisecond, each time the DMA has refilled ADCReadings
+extern "C" void DMA_Channel1_IRQHandler(void) {
+  static uint32_t sumI, sumV;
+  static uint16_t lastTick, duty;
+  static uint8_t  n;
+  DMA_ClrIntPendingBit(DMA_INT_TXC1, DMA);
+  const uint16_t t = TIM4->CNT; // 125 us ticks since the start of the 50 ms cycle, the pulse ends at 395
+  if (t < lastTick) {
+    n = 0;
+  }
+  lastTick = t;
+  if (t < 12 || n >= LOAD_SAMPLES / ADC_OVERSAMPLING) {
+    return; // the buffer may still hold samples from before the pulse
+  }
+  if (n == 0) {
+    sumI = sumV = 0;
+    duty        = TIM1->CCDAT1;
+  }
+  for (uint8_t i = 0; i < ADC_SAMPLES; i += ADC_CHANNELS) {
+    sumI += ADCReadings[i + 1];
+    sumV += ADCReadings[i + 3];
+  }
+  if (++n == LOAD_SAMPLES / ADC_OVERSAMPLING && t < powerPWM && duty == TIM1->CCDAT1) {
+    lastLoad.i    = sumI;
+    lastLoad.v    = sumV;
+    lastLoad.duty = duty;
+    lastLoad.seq  = lastLoad.seq + 1;
+  }
+}
+
+bool hs02GetLoad(Hs02Load &out) {
+  do { // the interrupt may come in the middle of the copy
+    out.seq  = lastLoad.seq;
+    out.i    = lastLoad.i;
+    out.v    = lastLoad.v;
+    out.duty = lastLoad.duty;
+  } while (out.seq != lastLoad.seq);
+  return out.v != 0;
+}
+
 extern "C" uint32_t emberLogLast(void);
 extern "C" void     emberLogWrite(uint8_t type, uint8_t value);
 uint32_t            hs02LogLast() { return emberLogLast(); }
@@ -139,6 +185,9 @@ void setTipPWM(const uint16_t pulse, const bool shouldUseFastModePWM) {
 
   uint16_t scaledPWM = (uint16_t)pulse * TIM1->AR / TIM4->CCDAT4; // We need to scale pulse from powerPWM to TIM1 period (394 -> 127)
 #ifdef EMBER_UI
+  if (hs02RawDuty && scaledPWM) {
+    scaledPWM = hs02RawDuty;
+  }
   if (hs02ShortFlag) {
     scaledPWM = 0;
   }

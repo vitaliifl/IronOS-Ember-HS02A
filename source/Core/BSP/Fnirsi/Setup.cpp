@@ -309,6 +309,11 @@ static void dmaInit(void) {
 
   DMA_Init(DMA_CH1, &DMA_InitStructure);
   DMA_RequestRemap(DMA_REMAP_ADC1, DMA, DMA_CH1, ENABLE);
+#ifdef EMBER_UI
+  DMA_ConfigInt(DMA_CH1, DMA_INT_TXC, ENABLE); // heater current meter, see BSP.cpp
+  NVIC_SetPriority(DMA_Channel1_IRQn, 15);
+  NVIC_EnableIRQ(DMA_Channel1_IRQn);
+#endif
   DMA_EnableChannel(DMA_CH1, ENABLE);
 }
 

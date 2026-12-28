@@ -22,7 +22,7 @@ FONTS = [  # name, file, px, chars
     ("fontS", "Bold", 11, text), ("fontM", "Bold", 14, text),
     ("fontL", "ExtraBold", 18, DIG | set("ЛіваПрТкНLeftRighYNso")),
     ("fontV", "ExtraBold", 23, DIG | set("CF")), ("fontC", "Bold", 27, DIG),
-    ("fontN", "ExtraBold", 37, DIG | set("ВтхвимкWminof ")), ("fontX", "ExtraBold", 42, DIG),
+    ("fontN", "ExtraBold", 37, DIG | set("ВтхвимкWminofсs. ")), ("fontX", "ExtraBold", 42, DIG),
     ("fontB", "ExtraBold", 32, set("EMBER")),
 ]
 ICONS13 = ["M4 20l5-5M8 12l4 4L21 7l-4-4z", "M8 3v5M16 3v5M5 8h14v4a7 7 0 0 1-14 0zM12 19v3",

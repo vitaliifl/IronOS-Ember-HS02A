@@ -406,6 +406,9 @@ int32_t getX10WattageLimits() {
   if (HARDWARE_MAX_WATTAGE_X10 && limit > HARDWARE_MAX_WATTAGE_X10) {
     limit = HARDWARE_MAX_WATTAGE_X10;
   }
+#ifdef EMBER_UI
+  limit = Ember::sagLimit(limit);
+#endif
   return limit;
 }
 

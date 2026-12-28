@@ -6,8 +6,8 @@
 #include <stdint.h>
 
 namespace Ember {
-enum class Mode : uint8_t { Boot, Standby, Work, Boost, Sleep, Menu, Edit, Calib, CalDone, AdaptAsk, Adapt, Adapted, Reset, About, NoTip, LowV, Short, Over, NoHeat, Overload, Dropped };
-enum Item : uint8_t { P0, P1, P2, BOOST, STEP, CALIB, VOLT, LIMIT, ADAPT, SLEEPMIN, OFFMIN, SLEEPT, LANG, HAND, UNIT, VOL, BRIGHT, RESET, ABOUT };
+enum class Mode : uint8_t { Boot, Standby, Work, Boost, Sleep, Menu, Edit, Calib, CalDone, AdaptAsk, Adapt, Adapted, Reset, About, Stats, TipAsk, TipTest, TipResult, NoTip, LowV, Short, Over, NoHeat, Overload, Dropped, Stuck, HotHandle, HighV };
+enum Item : uint8_t { P0, P1, P2, BOOST, STEP, CALIB, VOLT, LIMIT, ADAPT, SLEEPMIN, OFFMIN, SLEEPT, LANG, HAND, UNIT, VOL, BRIGHT, RESET, ABOUT, BMAX, TIP, TIPTEST, SAG, SENS, VIEW, STATS, SERVICE };
 
 struct State {
   Mode     mode    = Mode::Boot;
@@ -22,13 +22,20 @@ struct State {
   uint16_t cur     = 25; // displayed tip temperature, C
   uint16_t watts   = 0;
   uint16_t voltsX10 = 200;
+  uint16_t ampsX100 = 0;     // average heater current
+  uint16_t handle   = 25;    // C, the sensor inside the processor
+  uint16_t tipMilliohm = 0;  // result of the tip test, 0: failed
+  bool     refSaved = false;
+  bool     service  = false; // the service page is shown instead of the main screen
 };
 
 // Heater requests read by the PID thread.
 extern volatile TickType_t lastFrame;      // the heater is cut when the interface stops drawing
 extern volatile uint16_t   forceX10Watts;  // open-loop pulse used by the charger test, 0 = off
 extern volatile bool       rawTemperature; // calibration is running: ignore the stored correction
+extern volatile bool       sagging;        // the power is being held down because the supply sags
 bool                       heaterAllowed();
+int32_t                    sagLimit(int32_t limitX10); // called by the PID thread once per cycle
 int32_t                    correctTempCx10(int32_t tempCx10); // user three-point calibration
 
 void start();  // called once from the GUI thread

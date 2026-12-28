@@ -53,6 +53,7 @@ volatile TickType_t lastMovementTime = 0;
 // Order matters for probe order, some Acceleromters do NOT like bad reads; and we have a bunch of overlap of addresses
 #ifdef EMBER_UI
 #include "DropDetector.hpp"
+volatile int16_t hs02Accel[3] = {0, 0, 0}; // last sample, for the service screen
 volatile bool hs02Dropped = false; // set here, cleared by the interface
 uint8_t hs02UnknownI2C = 0; // first address answering on the bus when no driver matched
 #endif
@@ -199,8 +200,8 @@ void startMOVTask(void const *argument __unused) {
   osDelay(TICKS_100MS / 5); // This is here as the BMA doesnt start up instantly and can wedge the I2C bus if probed too fast after boot
   detectAccelerometerVersion();
 #ifdef EMBER_UI
-  // There is no sensitivity menu, so a stored 0 from a failed detection must not stick
-  if (DetectedAccelerometerVersion != AccelType::None) {
+  // A stored 0 comes from a failed detection, the menu starts from 1
+  if (DetectedAccelerometerVersion != AccelType::None && getSettingValue(SettingsOptions::Sensitivity) == 0) {
     setSettingValue(SettingsOptions::Sensitivity, SENSITIVITY);
   }
 #endif
@@ -225,6 +226,11 @@ void startMOVTask(void const *argument __unused) {
   for (;;) {
     int32_t threshold = movementThresholdForSensitivity(getSettingValue(SettingsOptions::Sensitivity));
     readAccelerometer(tx, ty, tz, rotation);
+#ifdef EMBER_UI
+    hs02Accel[0] = tx;
+    hs02Accel[1] = ty;
+    hs02Accel[2] = tz;
+#endif
     if (getSettingValue(SettingsOptions::OrientationMode) == 2) {
       if (rotation != ORIENTATION_FLAT) {
         Display::setRotation(rotation == ORIENTATION_LEFT_HAND); // link the data through

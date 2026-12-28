@@ -124,6 +124,27 @@ static const SettingConstants settingsConstants[(int)SettingsOptions::SettingsOp
     {90, 210, 1, 150},  // EmberCal1
     {190, 310, 1, 250}, // EmberCal2
     {290, 410, 1, 350}, // EmberCal3
+    {0, 3, 1, 0},       // EmberTip
+    {90, 210, 1, 150}, // EmberCalB
+    {190, 310, 1, 250}, // EmberCalB
+    {290, 410, 1, 350}, // EmberCalB
+    {90, 210, 1, 150}, // EmberCalB
+    {190, 310, 1, 250}, // EmberCalB
+    {290, 410, 1, 350}, // EmberCalB
+    {90, 210, 1, 150}, // EmberCalB
+    {190, 310, 1, 250}, // EmberCalB
+    {290, 410, 1, 350}, // EmberCalB
+    {0, 20000, 1, 0},   // EmberRef1
+    {0, 20000, 1, 0},   // EmberRef1
+    {0, 20000, 1, 0},   // EmberRef1
+    {0, 20000, 1, 0},   // EmberRef1
+    {0, 120, 5, 60},    // EmberBoostSec
+    {0, 1, 1, 0},       // EmberSag
+    {0, 1, 1, 0},       // EmberView
+    {0, 65534, 1, 0},   // EmberTotHours
+    {0, 3599, 1, 0},    // EmberTotSec
+    {0, 65534, 1, 0},   // EmberTotWh
+    {0, 99, 1, 0},      // EmberTotCWh
 #endif
 };
 static_assert((sizeof(settingsConstants) / sizeof(SettingConstants)) == ((int)SettingsOptions::SettingsOptionsLength));

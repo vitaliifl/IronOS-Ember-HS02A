@@ -9,6 +9,7 @@
 #include "Buttons.hpp"
 #include "EmberFont.hpp"
 #include "LCD.hpp"
+#include "LoadMeter.hpp"
 #include "Settings.h"
 #include "TipThermoModel.h"
 #include "cmsis_os.h"
@@ -19,6 +20,8 @@
 extern uint8_t heaterThermalRunawayCounter;
 extern uint8_t hs02UnknownI2C;
 extern volatile bool     hs02Dropped;
+extern volatile int16_t  hs02Accel[3];
+extern volatile uint8_t  hs02RawDuty;
 // Provided by the HS-02 BSP
 void     hs02SetPDVoltage(uint8_t index);
 void     hs02SetBuzzerVolume(uint8_t level);
@@ -33,6 +36,7 @@ uint8_t             fb[160 * 80 / 2];
 volatile TickType_t lastFrame      = 0;
 volatile uint16_t   forceX10Watts  = 0;
 volatile bool       rawTemperature = false;
+volatile bool       sagging        = false;
 
 enum LogType : uint8_t { LogIdle = 1, LogHeating = 2, LogAdapt = 3 };
 
@@ -194,6 +198,23 @@ static uint16_t    toUnit(uint16_t c) { return get(TemperatureInF) ? (c * 9 + 2)
 static Str         deg(uint16_t c) { return Str().num(toUnit(c)).add("°"); }
 static Str         mins(uint16_t m) { return m ? Str().num(m).add(T(" хв", " min")) : Str().add(T("вимк", "off")); }
 static Str         wattStr(uint16_t w) { return Str().num(w).add(T(" Вт", " W")); }
+static Str         secStr(uint16_t v) { return Str().num(v).add(T(" с", " s")); }
+static Str         fixed(uint32_t v, uint8_t digits) { // v is in tenths or hundredths
+  const uint8_t d = digits == 2 ? 100 : 10;
+  Str           t = Str().num(v / d).add(".");
+  if (digits == 2 && v % d < 10) {
+    t.add("0");
+  }
+  return t.num(v % d);
+}
+static Str clock(uint32_t sec) { // 12:34 or 1:12:34
+  Str t;
+  if (sec >= 3600) {
+    t.num(sec / 3600).add(sec / 60 % 60 < 10 ? ":0" : ":");
+  }
+  return t.num(sec / 60 % 60).add(sec % 60 < 10 ? ":0" : ":").num(sec % 60);
+}
+static Str whStr(uint32_t hundredths) { return (hundredths < 10000 ? fixed(hundredths / 10, 1) : Str().num(hundredths / 100)).add(T(" Вт·год", " Wh")); }
 static Str         voltStr(uint16_t v) { return Str().num(v).add(T(" В", " V")); }
 
 static const uint8_t VOLTS[4] = {9, 12, 15, 20};
@@ -233,10 +254,31 @@ static Range range(Item k) {
     return {TemperatureInF, 0, 1, 1, false};
   case VOL:
     return {EmberVolume, 1, 10, 1, true};
+  case BMAX:
+    return {EmberBoostSec, 10, 120, 5, true};
+  case TIP:
+    return {EmberTip, 0, 3, 1, false};
+  case SAG:
+    return {EmberSag, 0, 1, 1, false};
+  case SENS:
+    return {Sensitivity, 1, 9, 1, false};
+  case VIEW:
+    return {EmberView, 0, 1, 1, false};
   default:
     return {DisplayBrightness, 1, 10, 1, false};
   }
 }
+
+// Picked from a few boxes instead of being counted up and down
+static bool isChoice(Item k) { return k == VOLT || (k >= LANG && k <= UNIT) || k == TIP || k == SAG || k == VIEW; }
+static bool hasValue(Item k) { return !(k == CALIB || k == ADAPT || k == RESET || k == ABOUT || k == TIPTEST || k == STATS || k == SERVICE); }
+
+// Calibration points belong to the tip profile
+static SettingsOptions calOpt(uint8_t i) {
+  const uint8_t tip = get(EmberTip);
+  return (SettingsOptions)(tip == 0 ? EmberCal1 + i : EmberCalB + (tip - 1) * 3 + i);
+}
+static SettingsOptions refOpt() { return (SettingsOptions)(EmberRef1 + get(EmberTip)); }
 
 static uint16_t clamp(int32_t v, int32_t a, int32_t b) { return v < a ? a : v > b ? b : v; }
 static uint16_t stepped(uint16_t v, int8_t dir, const Range &r) {
@@ -252,8 +294,11 @@ static uint16_t stepped(uint16_t v, int8_t dir, const Range &r) {
   return clamp((int32_t)v + dir * st, r.min, r.max);
 }
 
-static const Item    CATS[4][7] = {{P0, P1, P2, BOOST, STEP, CALIB}, {VOLT, LIMIT, ADAPT}, {SLEEPMIN, OFFMIN, SLEEPT}, {LANG, HAND, UNIT, VOL, BRIGHT, RESET, ABOUT}};
-static const uint8_t CAT_LEN[4] = {6, 3, 3, 7};
+static const Item    CATS[4][10] = {{P0, P1, P2, BOOST, BMAX, STEP, TIP, CALIB, TIPTEST},
+                                    {VOLT, LIMIT, ADAPT, SAG},
+                                    {SLEEPMIN, OFFMIN, SLEEPT, SENS},
+                                    {LANG, HAND, UNIT, VOL, BRIGHT, VIEW, STATS, SERVICE, RESET, ABOUT}};
+static const uint8_t CAT_LEN[4] = {9, 4, 4, 10};
 
 static const char *itemName(Item k) {
   switch (k) {
@@ -289,6 +334,22 @@ static const char *itemName(Item k) {
     return T("Одиниці", "Units");
   case VOL:
     return T("Звук", "Sound");
+  case BMAX:
+    return T("Ліміт бусту", "Boost limit");
+  case TIP:
+    return T("Жало", "Tip");
+  case TIPTEST:
+    return T("Перевірка жала", "Tip check");
+  case SAG:
+    return T("Слабкий блок", "Weak charger");
+  case SENS:
+    return T("Чутливість руху", "Motion sense");
+  case VIEW:
+    return T("Екран", "Screen");
+  case STATS:
+    return T("Статистика", "Statistics");
+  case SERVICE:
+    return T("Сервіс", "Service");
   case BRIGHT:
     return T("Яскравість", "Brightness");
   case RESET:
@@ -299,7 +360,7 @@ static const char *itemName(Item k) {
 }
 
 static Str itemValue(Item k) {
-  if (k == CALIB || k == ADAPT || k == RESET || k == ABOUT) {
+  if (!hasValue(k)) {
     return Str();
   }
   const uint16_t v = get(range(k).opt);
@@ -328,6 +389,14 @@ static Str itemValue(Item k) {
     return Str().add(v ? "°F" : "°C");
   case VOL:
     return v ? Str().num(v) : mins(0);
+  case BMAX:
+    return v ? secStr(v) : mins(0);
+  case TIP:
+    return Str().num(v + 1);
+  case SAG:
+    return Str().add(v ? T("так", "yes") : T("ні", "no"));
+  case VIEW:
+    return Str().add(v ? T("графік", "graph") : T("звичайний", "normal"));
   default:
     return Str().num(v);
   }
@@ -345,6 +414,11 @@ static const char *catName(uint8_t c) {
     return T("Система", "System");
   }
 }
+
+static const uint16_t TEST_MAX_C   = 60; // the resistance depends on temperature, so tips are compared cold
+static const uint16_t HANDLE_MAX_C = 75; // the processor in the handle; it idles at about 42
+static const uint16_t HANDLE_OK_C  = 65;
+static void           sensorStr(Str &v);
 
 // ---- drawing -----------------------------------------------------------------------------
 static void header(const char *title, const char *right, uint8_t ink = W, uint8_t accent = O, uint8_t muted = G, uint8_t bg = K) {
@@ -366,6 +440,119 @@ static void chips() {
   }
 }
 
+// ---- history and totals ------------------------------------------------------------------
+static const uint8_t  HIST = 138; // one point every 0.2 s
+static uint16_t       histT[HIST];
+static uint8_t        histW[HIST];
+static uint8_t        histAt; // the oldest point, 0 means empty
+static uint32_t       sessionMs, sessionCWh;
+
+static bool isMain(Mode m) { return m == Mode::Standby || m == Mode::Work || m == Mode::Boost || m == Mode::Sleep; }
+
+static void drawSession(int16_t y, uint8_t ink, uint8_t bg) {
+  text(fontS, 5, y, clock(sessionMs / 1000).c, ink, bg);
+  textR(fontS, 155, y, whStr(sessionCWh).c, ink, bg);
+}
+
+static uint16_t activeTarget() {
+  const uint16_t t = get(SolderingTemp), sl = get(SleepTemp);
+  return s.mode == Mode::Boost ? get(BoostTemp) : s.mode == Mode::Sleep ? (sl < t ? sl : t) : t;
+}
+static const char *modeTitle() {
+  switch (s.mode) {
+  case Mode::Boost:
+    return T("БУСТ", "BOOST");
+  case Mode::Sleep:
+    return T("Сон", "Sleep");
+  case Mode::Standby:
+    return T("Готовий", "Ready");
+  default:
+    return s.cur + 5 < activeTarget() ? T("Нагрів", "Heating") : T("Паяння", "Soldering");
+  }
+}
+
+static void drawGraph() {
+  const uint16_t target = activeTarget();
+  const bool     hot    = s.mode != Mode::Standby;
+  header(modeTitle(), voltStr((s.voltsX10 + 5) / 10).c, s.mode == Mode::Boost ? O : W, O, sagging ? O : G);
+  if (s.mode == Mode::Standby || s.mode == Mode::Work) {
+    chips();
+  }
+  const int16_t x = text(fontL, 4, 30, deg(s.cur).c, W);
+  text(fontS, x + 5, 30, deg(target).c, O);
+  textR(fontS, 155, 30, wattStr(s.watts).c, W);
+  drawSession(41, G, K);
+
+  // Scale: everything on screen plus the target, at least 40 degrees tall
+  int32_t lo = s.cur, hi = s.cur;
+  for (uint8_t i = 0; i < HIST; i++) {
+    const uint16_t t = histT[i];
+    if (t) {
+      lo = t < lo ? t : lo;
+      hi = t > hi ? t : hi;
+    }
+  }
+  if (hot) {
+    lo = target < lo ? target : lo;
+    hi = target > hi ? target : hi;
+  }
+  hi = (hi + 14) / 10 * 10;
+  lo = lo < 5 ? 0 : (lo - 5) / 10 * 10;
+  if (hi - lo < 40) {
+    lo = hi > 40 ? hi - 40 : 0;
+    hi = lo + 40;
+  }
+  const int16_t top = 45, bottom = 78;
+  auto          at  = [&](int32_t t) -> int16_t { return bottom - (t - lo) * (bottom - top) / (hi - lo); };
+  textR(fontS, 158, top + 7, Str().num(toUnit(hi)).c, G);
+  textR(fontS, 158, bottom, Str().num(toUnit(lo)).c, G);
+  int16_t prev = -1;
+  for (uint8_t i = 0; i < HIST; i++) {
+    const uint8_t  k = (histAt + i) % HIST;
+    const uint16_t t = histT[k];
+    const int16_t  h = histW[k] * (bottom - top) / 100;
+    rect(i, bottom + 1 - h, 1, h, 7);
+    if (hot && i % 4 < 2) {
+      pixel(i, at(target), O);
+    }
+    if (!t) {
+      prev = -1;
+      continue;
+    }
+    const int16_t y = at(t), from = prev < 0 ? y : prev;
+    rect(i, y < from ? y : from, 1, (y < from ? from - y : y - from) + 1, W);
+    prev = y;
+  }
+}
+
+static void drawService() {
+  const bool hot = s.mode != Mode::Standby;
+  header(itemName(SERVICE), hot ? modeTitle() : T("OK гріти", "OK heat"), W, O, hot ? O : G);
+  auto cell = [](uint8_t col, uint8_t row, const char *name, const char *value) {
+    const int16_t x = col ? 84 : 5, y = 26 + row * 13;
+    text(fontS, x, y, name, G);
+    textR(fontS, x + 71, y, value, W);
+  };
+  cell(0, 0, T("Напруга", "Voltage"), fixed(s.voltsX10, 1).add(T(" В", " V")).c);
+  cell(1, 0, T("Струм", "Current"), fixed(s.ampsX100, 2).add(T(" А", " A")).c);
+  cell(0, 1, T("Жало", "Tip"), deg(s.cur).c);
+  cell(1, 1, T("Ціль", "Target"), hot ? deg(activeTarget()).c : mins(0).c);
+  cell(0, 2, T("Ручка", "Handle"), deg(s.handle).c);
+  cell(1, 2, T("Потужн.", "Power"), wattStr((uint32_t)s.voltsX10 * s.ampsX100 / 1000).c);
+  const AccelType a = DetectedAccelerometerVersion;
+  Str             name;
+  sensorStr(name);
+  text(fontS, 5, 65, name.c, G);
+  if (a == AccelType::KXTJ3 || a == AccelType::MSA) { // 4096 counts per g
+    const char *axis[3] = {"X ", "Y ", "Z "};
+    for (uint8_t i = 0; i < 3; i++) {
+      const int32_t g = hs02Accel[i] * 100 / 4096;
+      text(fontS, 5 + i * 52, 77, Str().add(axis[i]).add(g < 0 ? "-" : "").add(fixed(g < 0 ? -g : g, 2).c).c, W);
+    }
+    textR(fontS, 155, 65, T("прискорення, g", "acceleration, g"), G);
+  }
+}
+
 static void drawGauge() {
   const bool    boost = s.mode == Mode::Boost, sleep = s.mode == Mode::Sleep, standby = s.mode == Mode::Standby;
   const uint8_t bg = boost ? O : K, ink = boost ? K : W, acc = boost ? K : O, mut = boost ? K : G;
@@ -373,14 +560,14 @@ static void drawGauge() {
     rect(0, 0, 160, 80, O);
   }
   const uint16_t target = boost ? get(BoostTemp) : sleep ? get(SleepTemp) : get(SolderingTemp);
-  const char    *title  = boost ? T("БУСТ", "BOOST") : sleep ? T("Сон", "Sleep") : standby ? T("Готовий", "Ready") : (s.cur + 5 < target) ? T("Нагрів", "Heating") : T("Паяння", "Soldering");
-  header(title, voltStr((s.voltsX10 + 5) / 10).c, ink, acc, mut, bg);
+  header(modeTitle(), voltStr((s.voltsX10 + 5) / 10).c, ink, acc, sagging ? acc : mut, bg);
   if (standby || s.mode == Mode::Work) {
     chips();
   }
   text(fontX, 4, 50, deg(s.cur).c, sleep ? G : ink, bg);
   textR(fontS, 155, 28, sleep ? T("тримає", "holding") : T("ціль", "target"), mut, bg);
   textR(fontL, 155, 47, deg(target).c, acc, bg);
+  drawSession(62, mut, bg);
   if (standby || sleep) {
     text(fontS, 5, 74, standby ? T("OK гріти", "OK heat") : T("Рух або кнопка", "Move or press"), W);
     textR(fontS, 155, 74, standby ? T("тримай OK: меню", "hold OK: menu") : T("будить", "to wake"), G);
@@ -442,7 +629,7 @@ static void drawList() {
       if (i == 1) {
         sensorStr(value);
       } else {
-        value.add(i == 0 ? "Ember 0.4" : "HS-02A");
+        value.add(i == 0 ? "Ember 0.5" : "HS-02A");
       }
     } else if (s.cat < 0) {
       name = catName(idx);
@@ -507,6 +694,18 @@ static void drawEdit() {
     const char *o[2] = {"°C", "°F"};
     return drawChoice(itemName(UNIT), save, o, 2, v, fontV, T("Для всіх екранів одразу", "Applies to every screen"));
   }
+  if (s.key == TIP) {
+    const char *o[4] = {"1", "2", "3", "4"};
+    return drawChoice(itemName(TIP), save, o, 4, v, fontV, T("Своє калібрування й еталон", "Own calibration, reference"));
+  }
+  if (s.key == SAG) {
+    const char *o[2] = {T("Ні", "No"), T("Так", "Yes")};
+    return drawChoice(itemName(SAG), save, o, 2, v, fontL, T("Менше ват, якщо просідає", "Less power if it sags"));
+  }
+  if (s.key == VIEW) {
+    const char *o[2] = {T("Звичайний", "Normal"), T("Графік", "Graph")};
+    return drawChoice(itemName(VIEW), save, o, 2, v, fontM, T("Головний екран", "Main screen"));
+  }
   if (s.key == LANG) {
     const char *o[2] = {"Українська", "English"};
     return drawChoice(itemName(LANG), save, o, 2, v, fontM, T("Мова всіх екранів", "Language of every screen"));
@@ -522,6 +721,9 @@ static void drawEdit() {
     if (s.key == LIMIT) {
       return wattStr(x);
     }
+    if (s.key == BMAX) {
+      return secStr(x);
+    }
     if (s.key == SLEEPMIN || s.key == OFFMIN) {
       return mins(x);
     }
@@ -529,6 +731,10 @@ static void drawEdit() {
   };
   const Str num = v ? fmt(v) : mins(0);
   drawNumber(itemName(s.key), save, num.c, fmt(r.min).c, fmt(r.max).c, v > r.min ? v - r.min : 0, r.max - r.min);
+  if (s.key == SENS) { // tap the table and see whether this level notices it
+    const bool moving = lastMovementTime && xTaskGetTickCount() - lastMovementTime < TICKS_100MS * 5;
+    textC(fontS, 80, 62, moving ? T("бачу рух", "motion") : T("спокій", "still"), moving ? O : G);
+  }
 }
 
 static void drawMessage(uint8_t icon, const char *title, const char *head, const char *sub, const char *hint, bool red = false) {
@@ -541,6 +747,35 @@ static void drawMessage(uint8_t icon, const char *title, const char *head, const
   text(fontM, 37, 31, head, W, bg);
   text(fontS, 37, 44, sub, mut, bg);
   text(fontS, 5, 74, hint, W, bg);
+}
+
+static void drawStats() {
+  header(itemName(STATS), T("OK готово", "OK done"));
+  auto row = [](int16_t y, const char *name, uint32_t sec, uint32_t cWh, uint8_t ink) {
+    text(fontS, 5, y, name, G);
+    text(fontM, 5, y + 15, clock(sec).c, ink);
+    textR(fontM, 155, y + 15, whStr(cWh).c, ink);
+  };
+  row(26, T("Від увімкнення", "Since power-on"), sessionMs / 1000, sessionCWh, W);
+  row(57, T("Усього", "Total"), get(EmberTotHours) * 3600u + get(EmberTotSec), get(EmberTotWh) * 100u + get(EmberTotCWh), O);
+}
+
+static void drawTipResult() {
+  const uint16_t r = s.tipMilliohm, ref = get(refOpt());
+  if (!r) {
+    return drawMessage(1, itemName(TIPTEST), T("Не вийшло", "Did not work"), T("Струм не виміряно", "No current measured"), T("OK готово", "OK done"));
+  }
+  header(Str().add(itemName(TIP)).add(" ").num(get(EmberTip) + 1).c, T("OK готово", "OK done"));
+  const int16_t x = text(fontN, 5, 47, fixed((r + 5) / 10, 2).c, W);
+  text(fontM, x + 4, 47, T("Ом", "ohm"), W);
+  if (ref) {
+    const int32_t d = ((int32_t)r - ref) * 100 / ref, a = d < 0 ? -d : d;
+    textR(fontM, 155, 31, a <= 5 ? T("Норма", "Good") : a <= 10 ? T("Зміна", "Shifted") : d > 0 ? T("Високий", "High") : T("Низький", "Low"), a <= 5 ? W : O);
+    text(fontS, 5, 62, Str().add(T("Еталон ", "Reference ")).add(fixed((ref + 5) / 10, 2).c).add(T(" Ом, ", " ohm, ")).add(d < 0 ? "-" : "+").num(a).add("%").c, G);
+  } else {
+    text(fontS, 5, 62, T("Еталона ще немає", "No reference yet"), G);
+  }
+  text(fontS, 5, 76, s.refSaved ? T("Еталон збережено", "Reference saved") : T("+ зберегти як еталон", "+ save as reference"), W);
 }
 
 void draw() {
@@ -556,7 +791,7 @@ void draw() {
   case Mode::Work:
   case Mode::Boost:
   case Mode::Sleep:
-    drawGauge();
+    s.service ? drawService() : get(EmberView) ? drawGraph() : drawGauge();
     break;
   case Mode::Menu:
   case Mode::About:
@@ -566,7 +801,7 @@ void draw() {
     drawEdit();
     break;
   case Mode::Calib:
-    header(itemName(CALIB), Str().num(s.cal + 1).add("/3").c);
+    header(Str().add(itemName(CALIB)).add(T(", жало ", ", tip ")).num(get(EmberTip) + 1).c, Str().num(s.cal + 1).add("/3").c);
     text(fontS, 5, 27, T("паяльник", "iron"), G);
     textR(fontS, 155, 27, T("термометр", "meter"), G);
     text(fontC, 5, 51, deg(s.cur).c, W);
@@ -590,6 +825,31 @@ void draw() {
     drawChoice(itemName(RESET), "", o, 2, s.yes, fontL, T("Зітре всі налаштування", "Erases all settings"));
     break;
   }
+  case Mode::Stats:
+    drawStats();
+    break;
+  case Mode::TipAsk:
+    if (s.cur > TEST_MAX_C) {
+      drawMessage(0, itemName(TIPTEST), T("Охолодь жало", "Let the tip cool"), Str().add(T("Зараз ", "Now ")).add(deg(s.cur).c).add(T(", треба ", ", need ")).add(deg(TEST_MAX_C).c).c, T("Тримай OK: меню", "Hold OK: menu"));
+    } else {
+      drawMessage(0, itemName(TIPTEST), T("Опір нагрівача", "Heater resistance"), T("Жало трохи нагріється", "The tip will warm up"), T("OK виміряти", "OK measure"));
+    }
+    break;
+  case Mode::TipTest:
+    drawMessage(1, itemName(TIPTEST), T("Вимірюю", "Measuring"), T("Не торкайся жала", "Keep off the tip"), "");
+    break;
+  case Mode::TipResult:
+    drawTipResult();
+    break;
+  case Mode::Stuck:
+    drawMessage(2, fault, T("Не вимикається", "Heater stuck on"), T("Пробитий транзистор", "Failed transistor"), T("НЕГАЙНО від’єднай живлення", "UNPLUG THE POWER NOW"), true);
+    break;
+  case Mode::HotHandle:
+    drawMessage(2, fault, T("Гаряча ручка", "Handle too hot"), Str().add(deg(s.handle).c).add(T(", нагрів вимкнено", ", heater is off")).c, s.handle < HANDLE_OK_C ? T("OK далі", "OK next") : T("Дай їй охолонути", "Let it cool down"), true);
+    break;
+  case Mode::HighV:
+    drawMessage(1, fault, T("Зависока напруга", "Voltage too high"), fixed(s.voltsX10, 1).add(T(" В, нагрів вимкнено", " V, heater is off")).c, T("Заміни блок живлення", "Use another charger"), true);
+    break;
   case Mode::NoTip:
     drawMessage(0, fault, T("Немає жала", "No tip"), T("Встав жало до упору", "Push the tip all the way"), T("Тримай OK: меню", "Hold OK: menu"));
     break;
@@ -615,6 +875,11 @@ void draw() {
 }
 
 // ---- buttons and logic -------------------------------------------------------------------
+static const uint32_t STUCK_MA = 1500;           // current with the heater switched off
+static uint8_t        stuckFrames, highVFrames, hotFrames;
+static bool           measured;                  // hs02GetLoad() brought a new cycle in this frame
+static Hs02Load       load;
+
 enum Key : uint8_t { Minus = 1, Ok = 2, Plus = 4 };
 static uint16_t   backup[3]; // edited value, active target, active preset: restored on cancel
 static bool       calOk;     // calibration finished, keep the points
@@ -632,6 +897,7 @@ static bool       leftHand; // applied, not merely selected in the menu
 static TickType_t now() { return xTaskGetTickCount(); }
 static uint8_t    brightnessDuty() { return get(DisplayBrightness) >= 10 ? 105 : get(DisplayBrightness) * 10; }
 static bool       heating(Mode m) { return m == Mode::Work || m == Mode::Boost || m == Mode::Sleep || m == Mode::Calib; }
+static bool       usesPower(Mode m) { return heating(m) || m == Mode::Adapt || m == Mode::TipTest; }
 static bool       isFault(Mode m) { return m >= Mode::NoTip; }
 
 static void applyHand() {
@@ -651,7 +917,7 @@ static void go(Mode m) {
   const bool was = heating(s.mode), is = heating(m);
   if (s.mode == Mode::Calib && m != Mode::Calib && !calOk) {
     for (uint8_t i = 0; i < 3; i++) {
-      set((SettingsOptions)(EmberCal1 + i), calBackup[i]);
+      set(calOpt(i), calBackup[i]);
     }
   }
   if (is && !was) {
@@ -674,7 +940,11 @@ static void go(Mode m) {
     heatCheckTemp = s.cur;
   }
   forceX10Watts  = 0;
+  hs02RawDuty    = 0;
   rawTemperature = m == Mode::Calib;
+  if (!isMain(m)) {
+    s.service = false;
+  }
   s.mode         = m;
   modeSince      = now();
 }
@@ -689,7 +959,7 @@ static void openItem(Item k) {
   switch (k) {
   case CALIB:
     for (uint8_t i = 0; i < 3; i++) {
-      calBackup[i] = get((SettingsOptions)(EmberCal1 + i));
+      calBackup[i] = get(calOpt(i));
     }
     calOk  = false;
     s.cal  = 0;
@@ -702,6 +972,14 @@ static void openItem(Item k) {
     return go(Mode::Reset);
   case ABOUT:
     return go(Mode::About);
+  case STATS:
+    return go(Mode::Stats);
+  case TIPTEST:
+    return go(Mode::TipAsk);
+  case SERVICE:
+    go(Mode::Standby);
+    s.service = true;
+    return;
   default:
     backup[0] = get(range(k).opt);
     backup[1] = get(SolderingTemp);
@@ -738,6 +1016,13 @@ static void nudge(int8_t dir) {
   case Mode::Reset:
     s.yes = dir > 0;
     break;
+  case Mode::TipResult:
+    if (dir > 0 && s.tipMilliohm) {
+      set(refOpt(), s.tipMilliohm);
+      saveSettings();
+      s.refSaved = true;
+    }
+    break;
   case Mode::Edit: {
     const Range    r   = range(s.key);
     const uint16_t old = get(r.opt);
@@ -757,6 +1042,59 @@ static void nudge(int8_t dir) {
   default:
     break;
   }
+}
+
+// ---- tip resistance ----------------------------------------------------------------------
+// The heater gets pulses of two sizes. The growth of current per volt between them gives the
+// resistance, so neither the zero error of the amplifier nor a slow transistor matters. Each
+// size is five neighbouring PWM values wide, which evens out where the samples fall in the PWM.
+static uint32_t testI[10], testV[10];
+static uint8_t  testN[10], testBase[2], testStep;
+
+static void startTipTest() {
+  const uint32_t full  = (uint32_t)s.voltsX10 * s.voltsX10 / 25; // x10 W with a 2.5 ohm tip
+  const uint32_t limit = get(PowerLimit) < 45 ? get(PowerLimit) : 45;
+  const uint32_t high  = limit * 10 * 128 / (full ? full : 1);
+  testBase[1]          = high > 110 ? 110 : high < 24 ? 24 : high;
+  testBase[0]          = testBase[1] / 3;
+  memset(testI, 0, sizeof(testI));
+  memset(testV, 0, sizeof(testV));
+  memset(testN, 0, sizeof(testN));
+  testStep      = 0;
+  s.tipMilliohm = 0;
+  s.refSaved    = false;
+  go(Mode::TipTest);
+}
+
+static void tipTest() {
+  if (measured) {
+    bool full = true;
+    for (uint8_t k = 0; k < 10; k++) {
+      if (load.duty == testBase[k / 5] + k % 5 && testN[k] < 200) {
+        testI[k] += load.i;
+        testV[k] += load.v;
+        testN[k]++;
+      }
+      full = full && testN[k] >= 2;
+    }
+    if (full) {
+      float g[2] = {0, 0};
+      for (uint8_t k = 0; k < 10; k++) {
+        g[k / 5] += (float)testI[k] / (float)testV[k] / 5;
+      }
+      const float slope = (g[1] - g[0]) * 128 / (testBase[1] - testBase[0]); // counts of current per count of voltage
+      const float mohm  = slope > 0 ? 4.8f / get(VoltageDiv) / (LOAD_UA_COUNT * 1e-6f) / slope * 1000 : 0;
+      s.tipMilliohm     = mohm > 300 && mohm < 15000 ? (uint16_t)(mohm + 0.5f) : 0;
+      return go(Mode::TipResult);
+    }
+    testStep++;
+  }
+  if (testStep > 60 || now() - modeSince > 5 * TICKS_SECOND || s.cur > 300) {
+    return go(Mode::TipResult);
+  }
+  const uint8_t k = testStep % 10; // small and large pulses take turns
+  hs02RawDuty     = testBase[k & 1] + k / 2;
+  forceX10Watts   = 100; // the real size is set by hs02RawDuty
 }
 
 static void okShort() {
@@ -790,7 +1128,7 @@ static void okShort() {
     }
     return go(Mode::Menu);
   case Mode::Calib:
-    set((SettingsOptions)(EmberCal1 + s.cal), s.meas);
+    set(calOpt(s.cal), s.meas);
     if (s.cal < 2) {
       s.cal++;
       s.meas = 150 + s.cal * 100;
@@ -821,7 +1159,24 @@ static void okShort() {
   case Mode::CalDone:
   case Mode::Adapted:
   case Mode::About:
+  case Mode::Stats:
+  case Mode::TipResult:
     return go(Mode::Menu);
+  case Mode::TipAsk:
+    if (s.cur <= TEST_MAX_C) {
+      startTipTest();
+    }
+    return;
+  case Mode::HotHandle:
+    if (s.handle < HANDLE_OK_C) {
+      go(Mode::Standby);
+    }
+    return;
+  case Mode::HighV:
+    if (s.voltsX10 < 225) {
+      go(Mode::Standby);
+    }
+    return;
   case Mode::Short:
     if (tipWasOut) { // a shorted tip must be pulled out first
       hs02ClearShort();
@@ -842,6 +1197,10 @@ static void okLong() {
   case Mode::Work:
     return go(Mode::Standby);
   case Mode::Standby:
+    if (s.service) { // back to where it was opened from
+      return go(Mode::Menu);
+    }
+    return menuRoot();
   case Mode::Sleep:
   case Mode::NoTip:
   case Mode::LowV:
@@ -868,6 +1227,10 @@ static void okLong() {
   case Mode::Adapted:
   case Mode::Reset:
   case Mode::About:
+  case Mode::Stats:
+  case Mode::TipAsk:
+  case Mode::TipTest:
+  case Mode::TipResult:
     return go(Mode::Menu);
   default:
     return;
@@ -943,7 +1306,7 @@ static void buttons() {
     return;
   }
   if ((k == Minus || k == Plus) && seen == k && (s.mode == Mode::Standby || s.mode == Mode::Edit || s.mode == Mode::Calib)) {
-    if (!(s.mode == Mode::Edit && (s.key == VOLT || (s.key >= LANG && s.key <= UNIT)))) {
+    if (!(s.mode == Mode::Edit && isChoice(s.key))) {
       static bool skip;
       skip = !skip;
       if (!skip) {
@@ -974,6 +1337,30 @@ static void sense() {
   s.watts    = (x10WattHistory.average() + 5) / 10;
   s.voltsX10 = getInputVoltageX10(get(VoltageDiv), 0);
 
+  s.handle   = getHandleTemperature(0) / 10;
+
+  static uint16_t lastSeq;
+  static uint32_t zero; // current reading with the heater off
+  Hs02Load        fresh;
+  measured = hs02GetLoad(fresh) && fresh.seq != lastSeq;
+  if (measured) {
+    load              = fresh;
+    lastSeq           = load.seq;
+    const uint32_t mA = loadMilliamps(load.i);
+    if (load.duty == 0) {
+      stuckFrames = mA > STUCK_MA ? (stuckFrames < 200 ? stuckFrames + 1 : 200) : 0;
+      if (mA < 500) {
+        zero = mA;
+      }
+    } else {
+      stuckFrames = 0;
+    }
+    const uint32_t real = mA > zero ? (mA - zero) / 10 : 0;
+    s.ampsX100          = (s.ampsX100 * 3 + real + 2) / 4;
+  }
+  highVFrames = s.voltsX10 > 230 ? (highVFrames < 200 ? highVFrames + 1 : 200) : 0;
+  hotFrames   = s.handle >= HANDLE_MAX_C ? (hotFrames < 200 ? hotFrames + 1 : 200) : 0;
+
   noTipFrames    = out ? (noTipFrames < 200 ? noTipFrames + 1 : 200) : 0;
   if (out) {
     tipWasOut                   = true;
@@ -984,11 +1371,49 @@ static void sense() {
   lowVFrames              = (now() > 2 * TICKS_SECOND && s.voltsX10 < minVolts) ? (lowVFrames < 200 ? lowVFrames + 1 : 200) : 0;
 }
 
+// The same fault without the current sensor: the heater has been off for a while and the tip
+// still climbs by 60 degrees within two seconds and stays there
+static bool heatsByItself() {
+  static TickType_t offSince, refAt;
+  static uint16_t   ref;
+  static uint8_t    frames;
+  if (usesPower(s.mode) || s.mode == Mode::Boot || noTipFrames) {
+    offSince = refAt = now();
+    ref              = s.cur;
+    frames           = 0;
+    return false;
+  }
+  if (now() - offSince < 3 * TICKS_SECOND) {
+    refAt = now();
+    ref   = s.cur;
+    return false;
+  }
+  if (s.cur > 120 && s.cur > ref + 60) {
+    return ++frames >= 25;
+  }
+  frames = 0;
+  if (s.cur < ref || now() - refAt > 2 * TICKS_SECOND) {
+    refAt = now();
+    ref   = s.cur;
+  }
+  return false;
+}
+
 static void protect() {
+  const bool climbing = heatsByItself();
+  if (s.mode == Mode::Stuck) {
+    return;
+  }
+  if (stuckFrames >= 6 || climbing) {
+    go(Mode::Stuck);
+    hs02SetPDVoltage(0);     // 9 V heats five times weaker than 20 V
+    hs02SetBuzzerVolume(10); // this one is heard even with the sound off
+    return;
+  }
   if (s.mode == Mode::Boot) {
     return;
   }
-  const bool settings = s.mode >= Mode::Menu && s.mode <= Mode::About && s.mode != Mode::Calib && s.mode != Mode::Adapt;
+  const bool settings = s.mode >= Mode::Menu && s.mode < Mode::NoTip && s.mode != Mode::Calib && s.mode != Mode::Adapt && s.mode != Mode::TipTest;
   if (hs02ShortLatched() && s.mode != Mode::Short) {
     tipWasOut = false;
     return go(Mode::Short);
@@ -999,14 +1424,20 @@ static void protect() {
   if (hs02Dropped) {
     hs02Dropped = false;
     // Also shown when idle, so it can be tried with a cold tip
-    if (heating(s.mode) || s.mode == Mode::Boost || s.mode == Mode::Adapt || s.mode == Mode::Standby) {
+    if (usesPower(s.mode) || s.mode == Mode::Standby) {
       return go(Mode::Dropped);
     }
   }
   if (overFrames >= 30) { // pulling a tip out sweeps through these values for up to half a second
     return go(Mode::Over);
   }
-  if (settings || s.mode == Mode::Overload) {
+  if (highVFrames >= 3 && s.mode != Mode::HighV) {
+    return go(Mode::HighV);
+  }
+  if (hotFrames >= 25 && usesPower(s.mode)) {
+    return go(Mode::HotHandle);
+  }
+  if (settings || s.mode == Mode::Overload || s.mode == Mode::HighV) {
     return;
   }
   if (lowVFrames >= 5 && s.mode != Mode::LowV) {
@@ -1097,6 +1528,10 @@ static void run() {
     break;
   case Mode::Boost:
     currentTempTargetDegC = get(BoostTemp);
+    if (get(EmberBoostSec) && now() - modeSince > (uint32_t)get(EmberBoostSec) * TICKS_SECOND) {
+      go(Mode::Work); // the next boost needs the button to be released first
+      beep(2);
+    }
     break;
   case Mode::Sleep: {
     const uint16_t t      = get(SleepTemp);
@@ -1125,11 +1560,24 @@ static void run() {
   case Mode::Adapt:
     chargerTest();
     break;
+  case Mode::TipTest:
+    tipTest();
+    break;
+  case Mode::Stuck:
+    if (!beeps) {
+      beeps     = 9;
+      beepUntil = now() + TICKS_100MS;
+      setBuzzer(true);
+    }
+    break;
   case Mode::Menu:
   case Mode::Edit:
   case Mode::About:
+  case Mode::Stats:
   case Mode::Reset:
   case Mode::AdaptAsk:
+  case Mode::TipAsk:
+  case Mode::TipResult:
     if (now() - lastButtonTime > TICKS_MIN && !s.fresh) {
       if (s.mode == Mode::Edit) {
         okLong(); // not confirmed: put the old value back
@@ -1174,7 +1622,7 @@ int32_t correctTempCx10(int32_t t) {
   int32_t x0 = 250, y0 = 250;
   for (uint8_t i = 0; i < 3; i++) {
     const int32_t x1 = 1500 + i * 1000;
-    int32_t       y1 = (int32_t)get((SettingsOptions)(EmberCal1 + i)) * 10;
+    int32_t       y1 = (int32_t)get(calOpt(i)) * 10;
     if (y1 < y0 + 200) {
       y1 = y0 + 200; // never let a bad point turn the curve over
     }
@@ -1185,6 +1633,72 @@ int32_t correctTempCx10(int32_t t) {
     y0 = y1;
   }
   return t;
+}
+
+// Weak chargers and power banks: when the voltage under load falls 12 % below the idle one the
+// limit drops by 15 % a cycle, and it creeps back by 4 W a second once the voltage recovers.
+int32_t sagLimit(int32_t limitX10) {
+  static uint16_t seq;
+  static uint32_t idle;
+  static int32_t  cur; // 0: not limiting
+  Hs02Load        l;
+  if (hs02GetLoad(l) && l.seq != seq) {
+    seq              = l.seq;
+    const uint32_t v = loadVoltsX10(l.v, get(VoltageDiv));
+    if (l.duty == 0) {
+      idle = v;
+    } else if (idle && v * 100 < idle * 88) {
+      cur = (cur ? cur : limitX10) * 85 / 100;
+      cur = cur < 100 ? 100 : cur;
+    } else if (cur && v * 100 > idle * 93) {
+      cur += 2;
+    }
+  }
+  if (!get(EmberSag) || cur >= limitX10) {
+    cur = 0;
+  }
+  sagging = cur != 0;
+  return cur ? cur : limitX10;
+}
+
+// Graph points, soldering time and energy
+static void track() {
+  static TickType_t last, pointAt, savedAt;
+  static uint32_t   part, second; // x10 W * ms not yet counted as 0.01 Wh; ms not yet counted as a second
+  const uint32_t    dt = now() - last < TICKS_SECOND ? now() - last : 0;
+  last                 = now();
+  if (now() - pointAt >= TICKS_SECOND / 5) {
+    pointAt       = now();
+    histT[histAt] = noTipFrames ? 0 : s.cur ? s.cur : 1;
+    histW[histAt] = s.watts > 100 ? 100 : s.watts;
+    histAt        = (histAt + 1) % HIST;
+  }
+  if (!heating(s.mode)) {
+    savedAt = now();
+    return;
+  }
+  part += x10WattHistory.average() * dt;
+  while (part >= 360000) {
+    part -= 360000;
+    sessionCWh++;
+    const uint16_t c = get(EmberTotCWh) + 1;
+    set(EmberTotCWh, c % 100);
+    set(EmberTotWh, get(EmberTotWh) + c / 100);
+  }
+  if (s.mode == Mode::Work || s.mode == Mode::Boost) {
+    sessionMs += dt;
+    second += dt;
+    if (second >= 1000) {
+      second -= 1000;
+      const uint16_t t = get(EmberTotSec) + 1;
+      set(EmberTotSec, t % 3600);
+      set(EmberTotHours, get(EmberTotHours) + t / 3600);
+    }
+  }
+  if (now() - savedAt > 10 * (uint32_t)TICKS_MIN) { // the iron is usually just unplugged
+    savedAt = now();
+    saveSettings();
+  }
 }
 
 static void flush() {
@@ -1217,6 +1731,7 @@ void frame() {
   buttons();
   protect();
   run();
+  track();
   sounds();
   leds();
   draw();

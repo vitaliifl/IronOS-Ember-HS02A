@@ -92,7 +92,17 @@ enum SettingsOptions {
   EmberCal1         = 65, // What a thermometer shows at 150, 250 and 350 C
   EmberCal2         = 66,
   EmberCal3         = 67,
-  SettingsOptionsLength = 68, // End marker
+  EmberTip          = 68, // Tip profile in use, 0-3
+  EmberCalB         = 69, // 69-77: calibration points of tips 2, 3 and 4 (tip 1 keeps EmberCal1-3)
+  EmberRef1         = 78, // 78-81: heater resistance saved as the reference for each tip, mOhm, 0 not set
+  EmberBoostSec     = 82, // Longest boost, seconds, 0 no limit
+  EmberSag          = 83, // Lower the power when the supply voltage sags
+  EmberView         = 84, // Main screen: 0 normal, 1 graph
+  EmberTotHours     = 85, // Soldering time and energy since the last factory reset
+  EmberTotSec       = 86,
+  EmberTotWh        = 87,
+  EmberTotCWh       = 88, // hundredths of Wh
+  SettingsOptionsLength = 89, // End marker
 #else
   //
   SettingsOptionsLength = 56, // End marker
