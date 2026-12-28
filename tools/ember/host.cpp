@@ -1,0 +1,213 @@
+// Runs the real EmberUI.cpp on a computer: scripted buttons, a simple thermal model, faults.
+//   tools/ember/run.sh  ->  tools/ember/out/*.ppm and a pass/fail list
+#include "BSP.h"
+#include "Buttons.hpp"
+#include "EmberUI.hpp"
+#include "LCD.hpp"
+#include "Settings.h"
+#include "TipThermoModel.h"
+#include "main.hpp"
+#include "power.hpp"
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+using namespace Ember;
+using M = Mode;
+
+namespace Ember { int missingGlyphs = 0; }
+static TickType_t  tick = 0;
+static double      tip = 25, power = 0;
+static bool        out = false, shorted = false, dead = false, buzz = false;
+static int         vX10 = 200, keysDown = 0, brightness = 0, pdIndex = -1, vol = -1, beepsHeard = 0, saves = 0;
+static bool        rot = false;
+static uint32_t    logWord = 0;
+static uint8_t     flash[512];
+static std::string dir;
+TickType_t         xTaskGetTickCount() { return tick; }
+TickType_t         lastButtonTime = 0;
+volatile TickType_t lastMovementTime = 0;
+volatile AccelType DetectedAccelerometerVersion = AccelType::KXTJ3;
+bool               settingsWereReset = false;
+uint8_t            hs02UnknownI2C    = 0;
+volatile TemperatureType_t currentTempTargetDegC = 0;
+uint8_t            heaterThermalRunawayCounter = 0;
+expMovingAverage<uint32_t, wattHistoryFilter> x10WattHistory;
+uint8_t            getButtonA() { return keysDown & 1; }        // physical left
+uint8_t            getButtonB() { return (keysDown >> 2) & 1; } // physical right
+uint8_t            getButtonOK() { return (keysDown >> 1) & 1; }
+void               setBuzzer(bool on) { if (on && !buzz) beepsHeard++; buzz = on; }
+void               setStatusLED(const enum StatusLED) {}
+void               resetWatchdog() {}
+uint16_t           getInputVoltageX10(uint16_t, uint8_t) { return vX10; }
+bool               isTipDisconnected() { return out; }
+TemperatureType_t  TipThermoModel::getTipInC(bool) { return out ? 1900 : (int)tip; }
+void               hs02SetPDVoltage(uint8_t i) { pdIndex = i; }
+void               hs02SetBuzzerVolume(uint8_t v) { vol = v; }
+bool               hs02ShortLatched() { return shorted; }
+void               hs02ClearShort() { shorted = false; }
+void               hs02LogWrite(uint8_t t, uint8_t v) { logWord = t << 8 | v; }
+uint32_t           hs02LogLast() { return logWord; }
+extern const bool HasFahrenheit;
+const bool HasFahrenheit = true;
+bool               isLastLanguageOption() { return true; }
+void               flash_read_buffer(uint8_t *b, const uint16_t n) { memcpy(b, flash, n); }
+void               flash_save_buffer(const uint8_t *b, const uint16_t n) { memcpy(flash, b, n); saves++; }
+void               LCD::initialize() {}
+void               LCD::setRotation(bool l, bool) { rot = l; }
+void               LCD::setBrightness(uint8_t b) { brightness = b; }
+static uint16_t    pal[16];
+static uint8_t     seenFb[6400];
+void               LCD::flush4bpp(const uint8_t *f, const uint16_t *p) { memcpy(seenFb, f, 6400); memcpy(pal, p, 32); }
+
+static void step(int n = 1) {
+  while (n--) {
+    tick += 40;
+    frame();
+    const double target = heaterAllowed() ? (double)currentTempTargetDegC : 0;
+    const double limit  = getSettingValue(PowerLimit);
+    power = forceX10Watts ? forceX10Watts / 10.0 : target > 0 ? (target - tip) * 4 : 0;
+    power = power < 0 ? 0 : power > limit && !forceX10Watts ? limit : power;
+    if (out || shorted) power = 0;
+    x10WattHistory.update((uint32_t)(power * 10));
+    if (!dead) tip += (power * 2.2 - (tip - 25) * 0.09) * 0.04;
+  }
+}
+static void secs(double s) { step((int)(s * 25)); }
+static void tap(int k) { keysDown = k; step(3); keysDown = 0; step(2); }
+static void hold(int k, double s = 0.6) { keysDown = k; secs(s); keysDown = 0; step(2); }
+enum { MI = 1, OK = 2, PL = 4 };
+static int fails = 0;
+#define CHECK(c) do { const bool r = (c); printf("%s %s\n", r ? "ok  " : "FAIL", #c); fails += !r; } while (0)
+
+static void shot(const char *name) {
+  draw();
+  FILE *f = fopen((dir + "/" + name + ".ppm").c_str(), "wb");
+  fprintf(f, "P6\n160 80\n255\n");
+  for (int y = 0; y < 80; y++)
+    for (int x = 0; x < 160; x++) {
+      const uint8_t  b = fb[y * 80 + x / 2];
+      const uint16_t v = palette[(x & 1) ? b >> 4 : b & 15];
+      const uint8_t  p[3] = {(uint8_t)((v >> 11) * 255 / 31), (uint8_t)(((v >> 5) & 63) * 255 / 63), (uint8_t)((v & 31) * 255 / 31)};
+      fwrite(p, 1, 3, f);
+    }
+  fclose(f);
+}
+static void boot() { tick += 100000; s = State(); lastMovementTime = 0; start(); secs(2); }
+static uint16_t S(SettingsOptions o) { return getSettingValue(o); }
+
+static void gallery() {
+  const State keep = s;
+  auto put = [&](const char *n, M m, int cat = -1, int sel = 0, Item k = P0) { s = State(); s.mode = m; s.cat = cat; s.sel = sel; s.key = k; s.cur = 330; s.watts = 11; shot(n); };
+  const std::string L = S(EmberLanguage) ? "en_" : "uk_";
+  auto n = [&](const char *x) { static std::string t; t = L + x; return t.c_str(); };
+  put(n("01_boot"), M::Boot);
+  s = State(); s.mode = M::Standby; shot(n("02_standby"));
+  s.mode = M::Work; s.cur = 212; s.watts = 65; shot(n("03_heating"));
+  s.cur = 300; s.watts = 11; shot(n("04_soldering"));
+  s.mode = M::Boost; s.cur = 394; s.watts = 65; shot(n("05_boost"));
+  s.mode = M::Sleep; s.cur = 150; shot(n("06_sleep"));
+  for (int i = 0; i < 4; i++) put(n(("07_menu" + std::to_string(i)).c_str()), M::Menu, -1, i);
+  const int len[4] = {6, 3, 3, 7};
+  for (int c = 0; c < 4; c++) for (int i = 0; i < len[c]; i++) put(n(("08_cat" + std::to_string(c) + std::to_string(i)).c_str()), M::Menu, c, i);
+  for (int k = 0; k <= BRIGHT; k++) if (k != CALIB && k != ADAPT) put(n(("09_edit" + std::string(k < 10 ? "0" : "") + std::to_string(k)).c_str()), M::Edit, 0, 0, (Item)k);
+  setSettingValue(EmberOffMin, 0); put(n("09_editoff"), M::Edit, 0, 0, OFFMIN); setSettingValue(EmberOffMin, 30);
+  setSettingValue(PowerLimit, 100); put(n("09_edit100"), M::Edit, 0, 0, LIMIT); setSettingValue(PowerLimit, 65);
+  const char *rest[] = {"10_calib", "11_caldone", "12_adaptask", "13_adapt", "14_adapted", "15_reset", "16_about", "17_notip", "18_lowv", "19_short", "20_over", "21_noheat", "22_overload"};
+  for (int i = 0; i < 13; i++) { s = State(); s.mode = (M)((int)M::Calib + i); s.cur = 250; s.cal = 1; s.meas = 268; s.adaptW = 47; s.voltsX10 = 84; shot(n(rest[i])); }
+  setSettingValue(TemperatureInF, 1); s = State(); s.mode = M::Work; s.cur = 450; setSettingValue(SolderingTemp, 450); s.watts = 100; shot(n("23_fahrenheit"));
+  setSettingValue(TemperatureInF, 0); setSettingValue(SolderingTemp, 300);
+  s = keep;
+}
+
+int main(int c, char **v) {
+  dir = c > 1 ? v[1] : "out";
+  memset(flash, 0xFF, sizeof flash);
+  settingsWereReset = loadSettings();
+  boot();
+  CHECK(settingsWereReset && s.mode == M::Edit && s.key == LANG);
+  hold(OK); CHECK(s.mode == M::Edit);
+  tap(PL); CHECK(S(EmberLanguage) == 1); tap(MI); tap(OK); CHECK(s.mode == M::Standby && S(EmberLanguage) == 0);
+  settingsWereReset = loadSettings(); CHECK(!settingsWereReset);
+
+  // soldering
+  CHECK(currentTempTargetDegC == 0);
+  beepsHeard = 0; tap(OK); step(); CHECK(s.mode == M::Work && currentTempTargetDegC == 300);
+  secs(12); CHECK(tip > 290 && beepsHeard == 1);
+  tap(OK); step(); CHECK(currentTempTargetDegC == 330 && S(EmberPresetActive) == 1);
+  tap(PL); step(); CHECK(currentTempTargetDegC == 335);
+  keysDown = PL; secs(1); CHECK(s.mode == M::Boost && currentTempTargetDegC == 420);
+  keysDown = 0; step(2); CHECK(s.mode == M::Work && currentTempTargetDegC == 335);
+  hold(MI); step(); CHECK(s.mode == M::Sleep && currentTempTargetDegC == 150);
+  lastMovementTime = tick; secs(0.5); CHECK(s.mode == M::Sleep); // hand still moving
+  secs(4); lastMovementTime = tick; step(2); CHECK(s.mode == M::Work); // picked up
+  keysDown = MI | PL; secs(0.6); keysDown = 0; step(2); CHECK(s.mode == M::Menu && currentTempTargetDegC == 0);
+  secs(70); CHECK(s.mode == M::Standby); // idle menu closes
+  hold(PL, 2); CHECK(S(SolderingTemp) > 400 && S(SolderingTemp) <= 450);
+  tap(OK); hold(OK); CHECK(s.mode == M::Standby && currentTempTargetDegC == 0);
+  const uint16_t t0 = S(SolderingTemp); loadSettings(); CHECK(S(SolderingTemp) == t0); // kept over power-off
+
+  // automatic sleep and switch-off
+  tap(OK); secs(30 * 60 - 5); CHECK(s.mode == M::Work); secs(10); CHECK(s.mode == M::Sleep);
+  secs(30 * 60 + 5); CHECK(s.mode == M::Standby && currentTempTargetDegC == 0);
+  setSettingValue(EmberSleepMin, 0); tap(OK); secs(40 * 60); CHECK(s.mode == M::Work); hold(OK); setSettingValue(EmberSleepMin, 30);
+
+  // every menu item: change, cancel, change, save
+  const int len[4] = {6, 3, 3, 7};
+  for (int cat = 0; cat < 4; cat++) for (int i = 0; i < len[cat]; i++) {
+    hold(OK); for (int j = 0; j < cat; j++) tap(PL); tap(OK); for (int j = 0; j < i; j++) tap(PL);
+    if (s.cat != cat || s.sel != i) { printf("FAIL navigation %d %d\n", cat, i); fails++; }
+    tap(OK);
+    if (s.mode == M::Menu) { printf("FAIL opens %d %d\n", cat, i); fails++; }
+    if (s.mode == M::Edit) {
+      uint8_t before[512]; saveSettings(); memcpy(before, flash, 512);
+      tap(MI); tap(MI); tap(PL); tap(MI); hold(OK); saveSettings();
+      if (memcmp(before, flash, 512)) { printf("FAIL cancel leaves a change %d %d\n", cat, i); fails++; }
+    } else hold(OK);
+    if (s.mode != M::Menu) { printf("FAIL back %d %d mode %d\n", cat, i, (int)s.mode); fails++; }
+    hold(OK); hold(OK); if (s.mode != M::Standby) { printf("FAIL exit\n"); fails++; }
+  }
+  auto open = [&](int cat, int i) { const int down = rot ? MI : PL; hold(OK); for (int j = 0; j < cat; j++) tap(down); tap(OK); for (int j = 0; j < i; j++) tap(down); tap(OK); };
+  auto leave = [&]() { hold(OK); hold(OK); };
+  open(1, 0); tap(MI); tap(MI); CHECK(pdIndex != 1); tap(OK); CHECK(pdIndex == 1 && S(EmberPDVoltage) == 1); leave();
+  open(1, 0); tap(PL); tap(PL); tap(PL); tap(OK); CHECK(pdIndex == 3); leave();
+  open(3, 1); tap(MI); CHECK(S(OrientationMode) == 1 && !rot); tap(OK); CHECK(rot); leave();
+  { const uint16_t a = S(SolderingTemp); tap(MI); CHECK(S(SolderingTemp) > a || a == 450); } // sides swapped with the screen
+  open(3, 1); tap(MI); tap(OK); CHECK(!rot && S(OrientationMode) == 0); leave(); // MI is physically on the right now
+  open(3, 4); for (int i = 0; i < 12; i++) tap(MI); CHECK(brightness == 10); tap(OK); leave(); setSettingValue(DisplayBrightness, 10);
+  open(2, 1); hold(MI, 4); CHECK(S(EmberOffMin) == 0); tap(PL); CHECK(S(EmberOffMin) == 1); hold(OK); leave(); CHECK(S(EmberOffMin) == 30);
+
+  // calibration
+  setSettingValue(SolderingTemp, 300); open(0, 5); step(); CHECK(s.mode == M::Calib && currentTempTargetDegC == 150 && rawTemperature);
+  for (int i = 0; i < 10; i++) tap(MI); tap(OK); step(); CHECK(currentTempTargetDegC == 250); for (int i = 0; i < 20; i++) tap(PL); tap(OK); for (int i = 0; i < 30; i++) tap(PL); tap(OK);
+  CHECK(s.mode == M::CalDone && !rawTemperature && S(EmberCal1) == 140 && S(EmberCal2) == 270 && S(EmberCal3) == 380);
+  CHECK(correctTempCx10(1500) == 1400 && correctTempCx10(2500) == 2700 && correctTempCx10(3500) == 3800 && correctTempCx10(3000) == 3250 && correctTempCx10(4000) == 4350 && correctTempCx10(250) == 250);
+  tap(OK); leave(); open(0, 5); tap(PL); tap(OK); hold(OK); CHECK(S(EmberCal1) == 140); leave(); // cancelled: old points stay
+  for (int i = 0; i < 3; i++) setSettingValue((SettingsOptions)(EmberCal1 + i), 150 + i * 100);
+  CHECK(correctTempCx10(4321) == 4321 && correctTempCx10(3) == 3);
+
+  // faults
+  tap(OK); secs(5); out = true; secs(0.5); CHECK(s.mode == M::NoTip && currentTempTargetDegC == 0); hold(OK); CHECK(s.mode == M::Menu); hold(OK); step(8); CHECK(s.mode == M::NoTip);
+  out = false; step(2); CHECK(s.mode == M::Standby);
+  tap(OK); secs(1); shorted = true; step(2); CHECK(s.mode == M::Short && currentTempTargetDegC == 0 && !heaterAllowed());
+  tap(OK); CHECK(s.mode == M::Short); out = true; secs(0.5); out = false; step(2); tap(OK); CHECK(s.mode == M::Standby && !shorted);
+  tap(OK); vX10 = 80; secs(0.5); CHECK(s.mode == M::LowV && currentTempTargetDegC == 0); tap(OK); secs(0.4); CHECK(s.mode == M::LowV); hold(OK); CHECK(s.mode == M::Menu); hold(OK); vX10 = 200; secs(0.4); if (s.mode == M::LowV) tap(OK); CHECK(s.mode == M::Standby);
+  setSettingValue(EmberPDVoltage, 0); vX10 = 86; secs(1); CHECK(s.mode == M::Standby); vX10 = 200; setSettingValue(EmberPDVoltage, 3);
+  tip = 25; dead = true; secs(3); tap(OK); secs(10); CHECK(s.mode == M::NoHeat && currentTempTargetDegC == 0); dead = false; tap(OK); CHECK(s.mode == M::Standby);
+  tap(OK); dead = true; tip = 600; secs(0.5); CHECK(s.mode == M::Work); secs(1.5); CHECK(s.mode == M::Over); tap(OK); hold(OK); CHECK(s.mode == M::Over && currentTempTargetDegC == 0); dead = false; tip = 25; boot();
+
+  // charger test and power loss
+  CHECK(s.mode == M::Standby); open(1, 2); CHECK(s.mode == M::AdaptAsk); tap(OK); double top = 0; for (int i = 0; i < 20 * 25; i++) { step(); top = tip > top ? tip : top; }
+  CHECK(s.mode == M::Adapt); const int w = s.adaptW; tick += 3000; boot(); CHECK(s.mode == M::Adapted && S(PowerLimit) >= w - 4 && S(PowerLimit) < w); printf("     limit %d after stopping at %d W, tip peaked at %.0f C\n", S(PowerLimit), w, top); leave(); hold(OK);
+  CHECK(s.mode == M::Standby); open(1, 2); tap(OK); top = 0; for (int i = 0; i < 200 * 25 && s.mode == M::Adapt; i++) { step(); top = tip > top ? tip : top; } CHECK(s.mode == M::Adapted && S(PowerLimit) == 100 && top < 400 && forceX10Watts == 0); printf("     full run: tip peaked at %.0f C\n", top); leave(); hold(OK); setSettingValue(PowerLimit, 65);
+  tap(OK); secs(15); boot(); CHECK(s.mode == M::Overload); tap(OK); CHECK(s.mode == M::Edit && s.key == LIMIT); tap(OK); leave();
+  tap(OK); secs(5); tip = 40; boot(); CHECK(s.mode == M::Standby); // simply unplugged and cooled down
+  tap(OK); secs(1); tick += 3000; CHECK(!heaterAllowed()); step(); CHECK(heaterAllowed()); hold(OK); // frozen interface
+
+  // reset
+  setSettingValue(PowerLimit, 20); open(3, 5); CHECK(s.mode == M::Reset && !s.yes); tap(OK); CHECK(s.mode == M::Menu && S(PowerLimit) == 20); tap(OK); tap(PL); tap(OK); CHECK(s.mode == M::Edit && s.key == LANG && S(PowerLimit) == 65); tap(OK); CHECK(s.mode == M::Standby);
+
+  gallery(); setSettingValue(EmberLanguage, 1); gallery(); CHECK(missingGlyphs == 0);
+  printf(fails ? "%d FAILED\n" : "all passed\n", fails);
+  return fails != 0;
+}

@@ -22,6 +22,10 @@
 #endif
 #endif
 
+#ifdef EMBER_UI
+#include "EmberUI.hpp"
+#endif
+
 static TickType_t          powerPulseWaitUnit          = 25 * TICKS_100MS;      // 2.5 s
 static TickType_t          powerPulseDurationUnit      = (5 * TICKS_100MS) / 2; // 250 ms
 volatile TaskHandle_t      pidTaskNotification         = NULL;
@@ -96,6 +100,11 @@ void startPIDTask(void const *argument __unused) {
         // Maximum allowed output
         PIDTempTarget = 450;
       }
+#ifdef EMBER_UI
+      if (!Ember::heaterAllowed()) {
+        PIDTempTarget = 0; // the interface has stopped or a short was caught
+      }
+#endif
       // Safety check that not aiming higher than current tip can measure
       if (PIDTempTarget > TipThermoModel::getTipMaxInC()) {
         PIDTempTarget = TipThermoModel::getTipMaxInC();
@@ -121,6 +130,11 @@ void startPIDTask(void const *argument __unused) {
 #endif
 
       x10WattsOut = getPIDResultX10Watts(PIDTempTarget, currentTipTempInCx10);
+#ifdef EMBER_UI
+      if (Ember::forceX10Watts && Ember::heaterAllowed() && currentTipTempInCx10 < 3800) {
+        x10WattsOut = Ember::forceX10Watts; // charger test pulse
+      }
+#endif
       detectThermalRunaway(currentTipTempInCx10 / 10, PIDTempTarget > 0 ? x10WattsOut : 0);
       setOutputx10WattsViaFilters(x10WattsOut);
     } else {

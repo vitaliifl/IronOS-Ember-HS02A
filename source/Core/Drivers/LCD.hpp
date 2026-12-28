@@ -89,6 +89,11 @@ public:
   static void setBrightness(uint8_t brightness);
   static void setInverse(bool inverted);
 
+#ifdef EMBER_UI
+  // Sends a whole 4 bits per pixel frame. Independent of the 1bpp/2bpp buffers above.
+  static void flush4bpp(const uint8_t *frame, const uint16_t *palette16);
+#endif
+
   // Clears the buffer
   static void clearScreen() { memset(stripPointers[0], 0, LCD_WIDTH * (LCD_HEIGHT / 8)); }
 

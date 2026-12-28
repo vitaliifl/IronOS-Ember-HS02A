@@ -156,7 +156,7 @@
       "description": "Вмикає режими PPS & EPR."
     },
     "BoostTemperature": {
-      "displayText": "Темпер.\nТурбо",
+      "displayText": "Темпер.\nБуст",
       "description": "Температура \"Турбо\" режиму"
     },
     "AutoStart": {
@@ -347,5 +347,11 @@
       "displayText": "Тип Жала",
       "description": "Оберіть відповідний тип жала"
     }
+  },
+  "gaugeLabels": {
+    "Ready": "ГОТОВИЙ",
+    "Set": "ЦІЛЬ",
+    "Boost": "БУСТ",
+    "Sleep": "СОН"
   }
 }

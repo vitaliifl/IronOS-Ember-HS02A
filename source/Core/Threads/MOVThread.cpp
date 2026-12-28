@@ -51,6 +51,10 @@ static int32_t movementThresholdForSensitivity(uint16_t sensitivity) { return 15
 uint8_t             accelInit        = 0;
 volatile TickType_t lastMovementTime = 0;
 // Order matters for probe order, some Acceleromters do NOT like bad reads; and we have a bunch of overlap of addresses
+#ifdef EMBER_UI
+uint8_t hs02UnknownI2C = 0; // first address answering on the bus when no driver matched
+#endif
+
 void detectAccelerometerVersion() {
 #ifdef ACCEL_MMA
   if (MMA8652FC::detect()) {
@@ -116,6 +120,13 @@ void detectAccelerometerVersion() {
   }
 #endif
   {
+#ifdef EMBER_UI
+    for (uint8_t a = 0x08; a < 0x78 && !hs02UnknownI2C; a++) {
+      if (ACCEL_I2C_CLASS::probe(a << 1)) {
+        hs02UnknownI2C = a;
+      }
+    }
+#endif
     // disable imu sensitivity
     setSettingValue(SettingsOptions::Sensitivity, 0);
     DetectedAccelerometerVersion = AccelType::None;
@@ -185,6 +196,12 @@ void startMOVTask(void const *argument __unused) {
 
   osDelay(TICKS_100MS / 5); // This is here as the BMA doesnt start up instantly and can wedge the I2C bus if probed too fast after boot
   detectAccelerometerVersion();
+#ifdef EMBER_UI
+  // There is no sensitivity menu, so a stored 0 from a failed detection must not stick
+  if (DetectedAccelerometerVersion != AccelType::None) {
+    setSettingValue(SettingsOptions::Sensitivity, SENSITIVITY);
+  }
+#endif
   osDelay(TICKS_100MS / 2); // wait ~50ms for setup of accel to finalise
   lastMovementTime = 0;
   // Mask 2 seconds if we are in autostart so that if user is plugging in and

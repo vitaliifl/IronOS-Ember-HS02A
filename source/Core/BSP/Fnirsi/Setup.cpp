@@ -14,6 +14,10 @@
 #include "n32l40x_dma.h"
 #include "n32l40x_tim.h"
 #include <stdint.h>
+#ifdef EMBER_UI
+#include "Settings.h"
+void hs02SetPDVoltage(uint8_t index);
+#endif
 
 static void clockInit(void) {
 
@@ -213,8 +217,15 @@ static void gpioInit(void) {
 
   // Temporary manual configs
   GPIO_ResetBits(USB_CTL_Port, USB_CTL_Pin); // Route USB to CH224 and request 20V
+#ifdef EMBER_UI
+  // Settings are loaded later, but the charger must not be asked for more than the user chose
+  const uint16_t *stored = (const uint16_t *)SETTINGS_START_PAGE; // version, length, values...
+  const uint16_t  volts  = stored[2 + SettingsOptions::EmberPDVoltage];
+  hs02SetPDVoltage(stored[0] == SETTINGSVERSION && volts <= 3 ? volts : 3);
+#else
   GPIO_ResetBits(CH224_CFG_Port, CH224_CFG3_Pin);
   GPIO_SetBits(CH224_CFG_Port, CH224_CFG2_Pin);
+#endif
 }
 
 static void adcInit(void) {
@@ -253,6 +264,14 @@ static void adcInit(void) {
 
   // Enable DMA
   ADC_EnableDMA(ADC, ENABLE);
+
+#ifdef EMBER_UI
+  // Shorted tip detection, handled in ADC_IRQHandler
+  ADC_ConfigAnalogWatchdogThresholds(ADC, 3950, 0); // near full scale; 1230 tripped on a healthy tip at 20 V
+  ADC_ConfigAnalogWatchdogSingleChannel(ADC, ADC_CURR_Channel);
+  ADC_ConfigAnalogWatchdogWorkChannelType(ADC, ADC_ANALOG_WTDG_SINGLEREG_ENABLE);
+  ADC_ConfigInt(ADC, ADC_INT_AWD, ENABLE);
+#endif
 
   // Enable injected conversion completed interrupt
   ADC_ConfigInt(ADC, ADC_INT_JENDC, ENABLE);

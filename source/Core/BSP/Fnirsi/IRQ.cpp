@@ -18,9 +18,31 @@
 // Systick is used by FreeRTOS tick
 void SysTick_Handler(void) { osSystickHandler(); }
 
+#ifdef EMBER_UI
+extern volatile bool hs02ShortFlag;
+extern uint8_t       pendingPWM;
+static uint8_t       shortTrips = 0;
+#endif
+
 void ADC_IRQHandler(void) {
+#ifdef EMBER_UI
+  // The analog watchdog sits on the 10 mOhm heater shunt. Two readings above
+  // the threshold (about 13 A by the 3.36 mA/count calibration of the rusty-iron firmware) inside one 50 ms cycle switch the heater off.
+  if (SET == ADC_GetIntStatus(ADC, ADC_INT_AWD)) {
+    ADC_ClearIntPendingBit(ADC, ADC_INT_AWD);
+    if (TIM1->CCDAT1 > 0 && ++shortTrips >= 2) {
+      TIM1->CCDAT1  = 0;
+      pendingPWM    = 0;
+      hs02ShortFlag = true;
+      ADC_ConfigInt(ADC, ADC_INT_AWD, DISABLE);
+    }
+  }
+#endif
   if (SET == ADC_GetIntStatus(ADC, ADC_INT_JENDC)) {
     ADC_ClearIntPendingBit(ADC, ADC_INT_JENDC);
+#ifdef EMBER_UI
+    shortTrips = 0;
+#endif
 
     // Notify PID task that the injected ADC readout is completed
     BaseType_t xHigherPriorityTaskWoken = pdFALSE;

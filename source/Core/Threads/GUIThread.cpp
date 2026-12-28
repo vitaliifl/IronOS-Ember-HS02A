@@ -4,6 +4,8 @@
  *  Created on: 19 Aug 2019
  *      Author: ralim
  */
+#include "configuration.h"
+#ifndef EMBER_UI // Ember brings its own GUI task, see UI/ember/EmberUI.cpp
 extern "C" {
 #include "FreeRTOSConfig.h"
 }
@@ -295,3 +297,4 @@ void startGUITask(void const *argument) {
     vTaskDelayUntil(&startRender, TICKS_100MS * 4 / 10); // Try and maintain 20-25fps ish update rate, way to fast but if we can its nice
   }
 }
+#endif // EMBER_UI

@@ -111,6 +111,20 @@ static const SettingConstants settingsConstants[(int)SettingsOptions::SettingsOp
     {                     0,                                                                    12,                 1,                            0}, // HallEffectSleepTime
     {                     0, (tipType_t::TIP_TYPE_MAX - 1) > 0 ? (tipType_t::TIP_TYPE_MAX - 1) : 0,                 1,                            0}, // SolderingTipType
     {                     0,                                                                     1,                 1,                            0}, // ReverseButtonSettings
+#ifdef EMBER_UI
+    {100, 450, 5, 300}, // EmberPreset1
+    {100, 450, 5, 330}, // EmberPreset2
+    {100, 450, 5, 360}, // EmberPreset3
+    {0, 2, 1, 0},       // EmberPresetActive
+    {0, 3, 1, 3},       // EmberPDVoltage
+    {0, 10, 1, 5},      // EmberVolume
+    {0, 1, 1, 0},       // EmberLanguage
+    {0, 60, 1, 30},     // EmberSleepMin
+    {0, 60, 1, 30},     // EmberOffMin
+    {90, 210, 1, 150},  // EmberCal1
+    {190, 310, 1, 250}, // EmberCal2
+    {290, 410, 1, 350}, // EmberCal3
+#endif
 };
 static_assert((sizeof(settingsConstants) / sizeof(SettingConstants)) == ((int)SettingsOptions::SettingsOptionsLength));
 

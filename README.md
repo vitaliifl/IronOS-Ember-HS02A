@@ -1,116 +1,144 @@
-[![Total Downloads](https://img.shields.io/github/downloads/bugparty/IronOS/total)](https://github.com/bugparty/IronOS)
-[![Latest Release](https://img.shields.io/github/v/release/bugparty/IronOS)](https://github.com/bugparty/IronOS/releases/latest)
+# Ember for FNIRSI HS-02A (beta)
 
-# IronOS - FNIRSI HS-02 fork
+**[Українською](README.uk.md)**
 
-This repository provides [FNIRSI HS-02](https://www.fnirsi.com/products/hs-02) iron support.
+Open-source firmware for the FNIRSI HS-02A soldering iron with a new colour interface in Ukrainian and English, built on [bugparty/IronOS](https://github.com/bugparty/IronOS).
 
-## HS-02 Color UI
+> ## Read before installing
+> - This is a **beta** release. It behaves very well on the author's own iron, but that does not guarantee the same on yours.
+> - The author may or may not maintain it. No support is promised.
+> - **The author accepts no responsibility for installing or using it.** It comes without any warranty. Any damage to the iron, charger, workpiece, property or health is at your own risk.
+> - A soldering iron is a heater. Do not leave it powered unattended.
 
-The HS-02 home, soldering, boost, and sleep pages use a four-colour interface.
+![Main screens](docs/ember/main_en.png)
 
-![HS-02 soldering UI preview](docs/assets/hs02-wash-ui.png)
+![Calibration, auto-tune and protections](docs/ember/service_en.png)
 
-It is a fork of following projects:
-* [Ralim - IronOS](https://github.com/Ralim/IronOS)
-* [PanKleszcz - IronOS](https://github.com/PanKleszcz/IronOS)
-* [ok2cm - IronOS](https://github.com/ok2cm/IronOS)
+<details><summary>Menus</summary>
 
-## Key Features
+![Menus](docs/ember/menu_en.png)
+</details>
 
-- Aggresive PID controller , better heat power than stock firmware.
-- Full screen LCD support (Main Screen is colored now).
-- Accelerometer support.
-- Status LED support.
-- Buzzer support; however, disabled in default releases because it is too annoying.
-- Stock Boot logo added.
+*Pictures are rendered from the interface code on a computer, not photographed. Values are examples.*
 
-## Missing features & limitations
+## Installing
 
-- Tip resistance detection and short circuit protection.
-- PD required voltage selection.
-- Translations in CJK won't works, others in theory is fine, but I don't recommend.
+Download `HS02_EN_firmware.bin` from [Releases](../../releases). **Do not rename it**, the bootloader ignores any other name.
 
-## Supported Hardware
+1. Get the stock HS-02A firmware from FNIRSI first, so you can go back.
+2. Turn the iron off. Hold **OK** and connect USB-C. A `BOOTLOADER` drive appears.
+3. Copy `HS02_EN_firmware.bin` to the drive.
+4. **Without unplugging, copy the same file a second time** and replace it.
+5. If the old firmware still starts, repeat.
 
-|     Device     | DC  | QC  | PD   |        Notes                  |
-| :------------: | :-: | :-: | :--: | :---------------------------: |
-| FNIRSI HS-02A  | ✔️  | ❌  | ✔️\* |                               |
-| FNIRSI HS-02B  | ✔️  | ❌  | ✔️\* | Not tested                    |
-| \*\*           |     |     |      |                               |
+Flashing has been done successfully from Windows. To go back, flash the stock file the same way. Settings are reset on the first start, and you are asked to pick a language. HS-02A only.
 
-\* _HS-02_ has CH224K PD controller which provides no negotiation feedback to the HS02A CPU (as far as I know). Requested voltage is fixed to 20V in this release. 
-\*\* [Original IronOS](https://github.com/Ralim/IronOS) HW ports are preserved but they are _not tested and may be broken!_
+## What is changed compared with bugparty/IronOS
 
-## Installation
+**Interface**
+- The whole interface is new: a three-button state machine with its own fonts and icons, black, white and orange
+- Ukrainian and English, left or right hand (flips screen and buttons), °C or °F
+- Three presets, boost, PD voltage choice, power limit in watts, charger auto-tune
+- Three-point temperature calibration, sleep and auto-off timers
+- Sound volume, brightness, factory reset, About screen with the detected motion sensor
 
-1. Hold _OK button_ and connect HS-02 to PC using USB cable.
-2. Release the button when _"Please drag the firmware file to the USB flash disk!"_ message is displayed.
-3. Wait until HS02 bootloader is detected as FAT mass storage device named _BOOTLOADER_ having an empty file _READY.TXT_ insde.
-4. Copy _HS02_xx_firmware.bin_ file on the _BOOTLOADER_ device.
-    1. On Linux, it is required to copy (replace) the file one more time for some reason.
-    2. There is a timeout (≈ 40 seconds) to start the upload. If expired, the bootloader is terminated and current firmware is launched.
-5. _"Updating firmware!"_ message is displayed and the device is rebooted into the new firmware.
+**Hardware support**
+- PD voltage selection 9 / 12 / 15 / 20 V through the CH224K, applied from saved settings at power-on
+- MSA311 accelerometer (newer boards); SC7A20 and LIS drivers enabled
+- Thermocouple amplifier gain set to 52, as measured on a 02A_V0.1 board
+- Colour and button mapping corrected on real hardware
+- Buzzer with adjustable volume
+- Keep-alive power pulses are off by default, so the tip is not fed while heating is off
 
-## Builds
+## Protections
 
-The links in the table below allow to download available builds directly:
+| Protection | What triggers it | What happens |
+|---|---|---|
+| Shorted tip (new) | current near full scale of the 10 mΩ shunt, about 13 A, two readings in one cycle | heater off and locked; remove the tip, then OK |
+| Overheat (new) | reading above 490 °C for about 1.2 s | heater off; unplug the power |
+| Not heating (new check) | full heating for 8 s while still below 120 °C with almost no rise, or the thermal runaway counter | heater off |
+| No tip (new screen) | tip not detected | heating stops; returns to Ready when inserted |
+| Low voltage (new) | below 7.5 V on the 9 V setting, below 9 V otherwise | heater off |
+| Charger dropout (new) | power vanished in the middle of heating | after restart, offers to lower the power limit |
+| Frozen interface (new) | interface not updated for 2 s | heater off |
+| Sleep and auto-off | no movement or button presses | lower temperature, then off |
+| Menu timeout | 1 minute without buttons | back to Ready, unsaved edit is cancelled |
+| From IronOS | PWM safety timer, hardware watchdog, 450 °C cap, gentle 5 °C/s ramp above 350 °C | |
 
-|        Device         | Stable Release |
-|:---------------------:|:--------------:|
-| FNIRSI HS-02A         | [English](https://github.com/bugparty/IronOS/releases/latest/download/HS02_EN_firmware.bin), [Русский](https://github.com/bugparty/IronOS/releases/latest/download/HS02_RU_firmware.bin), [Svenska](https://github.com/bugparty/IronOS/releases/latest/download/HS02_SV_firmware.bin), [other languages](https://github.com/bugparty/IronOS/releases/latest/download/HS02_all_languages.zip) |
+**The shorted tip protection has not been tested on a real short. Do not test it on purpose.**
 
-[^changelog]:
+## Buttons
 
-## Getting Started
+Left and right are the two arrow buttons. A "hold" is about half a second.
 
-To get started with _IronOS firmware_, please jump to [Getting Started Guide](https://ralim.github.io/IronOS/GettingStarted/) (original IronOS documentation).
+| Where | OK | Hold OK | Left / right | Hold |
+|---|---|---|---|---|
+| Ready | start heating | menu | target temperature down / up | both arrows: menu |
+| Soldering | next preset | stop heating | target temperature down / up | right: boost, left: sleep, both: menu |
+| Sleep | wake | menu | wake | |
+| Menu | open | back | up / down the list | both: home screen |
+| Editing a value | save | cancel | change | |
 
-## Basic Control
+Boost lasts while the right button is held.
 
-Supported device is controlled by two buttons which can be pressed in the following ways:
- - short: ~1 second or so;
- - long: more than 1 second;
- - both (press & hold both of them together).
+## Screens
 
-Available buttons are:
- - `+/A` button: near the front closer to the tip (for irons) or on the left side of the device (for plates);
- - `-/B` button: near the back far from the tip (for irons) or on the right side of the device (for plates).
+- **Ready**: tip temperature, target, active preset (1 2 3), input voltage
+- **Heating / Soldering**: the same plus a power bar against your limit and the current watts
+- **Boost**: orange screen with the boost target
+- **Sleep**: grey temperature and the held temperature. Moving the iron or pressing a button wakes it
 
-After powering on the device for the first time with _IronOS_ installed and having the tip/plate plugged in, on the main menu in _standby mode_ the unit shows a pair of prompts for the two most common operations:
-- pressing the `+/A` button enters the _soldering mode_;
-- pressing the `-/B` button enters the _settings menu_;
-- in _soldering mode_:
-  - short press of `+/A` / `-/B` buttons changes the soldering temperature;
-  - long press of the `+/A` button enables _boost mode_ (increasing soldering temperature to the adjustable setting as long as the button is pressed);
-  - long press of the `-/B` button enters _standby mode_ and stops heating;
-- in _standby mode_:
-  - long press of the `+/A` button enters _soldering temperature adjust mode_ (the same as the one in the _soldering mode_, but allows to adjust the temperature before heating up);
-  - long hold of the `-/B` button enters the [_debug menu_](https://ralim.github.io/IronOS/DebugMenu/);
-- in _menu mode_ (to make it short here):
-  - `-/B` scrolls & cycles through menus and submenus;
-  - `+/A` enters to menu & submenu settings or changes their values if they are activated already.
+## Settings
 
-Additional details are described in the [menu information](https://ralim.github.io/IronOS/Menu/).
-## UI preview renderer
+| Menu | Item | Range | Default |
+|---|---|---|---|
+| Soldering | Presets 1 / 2 / 3 | 100–450 °C | 300 / 330 / 360 |
+| | Boost | 250–450 °C or off | 420 |
+| | Step | 1–50 ° | 5 |
+| | Calibration | see below | |
+| Power | PD voltage | 9, 12, 15, 20 V | 20 V |
+| | Power limit | 10–100 W | 65 W |
+| | Auto-tune | see below | |
+| Sleep | Sleep after | 1–60 min or off | 30 |
+| | Turn off after (counted in sleep) | 1–60 min or off | 30 |
+| | Sleep temperature | 100–200 °C | 150 |
+| System | Language | Ukrainian, English | Ukrainian |
+| | Hand | right, left | right |
+| | Units | °C, °F | °C |
+| | Sound | 1–10 or off | 5 |
+| | Brightness | 1–10 | 10 |
+| | Factory reset, About | | |
 
-The preview is rendered from the production drawing code through WebAssembly:
+Change the PD voltage with a cold tip, and only to what your power supply can deliver.
 
-```bash
-source /path/to/emsdk/emsdk_env.sh
-tools/hs02-wasm-preview/build.sh
-python3 -m http.server 18080 --directory tools/hs02-wasm-preview
+## Temperature calibration
+
+You need a soldering tip thermometer, or a multimeter with a thin thermocouple.
+
+1. Menu → Soldering → Calibration. The iron heats to the first point, 150 °C.
+2. Wait until the reading is stable. Put a little solder on the tip and measure it.
+3. Use left / right until the **orange** value on the right (meter) matches your thermometer. The white value is what the iron itself reads.
+4. Press OK. Repeat for 250 °C and 350 °C.
+5. After the third OK the three points are saved.
+
+Each point can be corrected by up to 60 °C. Hold OK to cancel and keep the old calibration. It also cancels after 10 minutes without movement or buttons.
+
+## Power limit auto-tune
+
+Finds how much your charger can give. Start with a cold tip and do not touch it. The iron sends short pulses of growing power from 10 to 100 W. If the charger trips, the iron restarts and sets a limit slightly below that point.
+
+## Not yet verified on hardware
+
+Shorted tip detection, PD voltage switching, charger auto-tune, MSA311 support.
+
+## Build
+
+```
+cd source && make model=HS02 firmware-EN
 ```
 
-Open `http://127.0.0.1:18080/web/` and select idle, solder, boost, or sleep.
+The result is `source/Hexfile/HS02_EN_firmware.bin`. Interface checks on a computer: `tools/ember/run.sh`.
 
-## License
+## Credits and license
 
-The code created by the community is covered by the [GNU GPLv3](https://www.gnu.org/licenses/gpl-3.0.html#license-text) license **unless noted elsewhere**.
-Other components such as _FreeRTOS_ and _USB-PD_ have their own licenses.
-
-## Commercial Use
-
-This software is provided _**"AS IS"**_, so I cannot provide any commercial support for the firmware.
-However, you are more than welcome to distribute links to the firmware or provide hardware with this firmware.
-**Please do not re-host the files, but rather link to this page, so that there are no old versions of the firmware scattered around**.
+Based on [Ralim/IronOS](https://github.com/Ralim/IronOS), [PanKleszcz/IronOS](https://github.com/PanKleszcz/IronOS), [ok2cm/IronOS](https://github.com/ok2cm/IronOS) and [bugparty/IronOS](https://github.com/bugparty/IronOS). GPLv3 unless noted elsewhere, see [LICENSE](LICENSE). Fira Sans font: SIL Open Font License, see [OFL.txt](tools/ember/OFL.txt). Not affiliated with FNIRSI.

@@ -137,9 +137,11 @@ static uint16_t easeInOutTiming(uint16_t t) { return t * t * (300 - 2 * t) / 100
 static uint16_t lerp(uint16_t a, uint16_t b, uint16_t t) { return a + t * (b - a) / 100; }
 
 void LCD::initialize() {
+#ifndef EMBER_UI
   for (uint8_t i = 0; i < LCD_HEIGHT / 8; i++) {
     stripPointers[i] = &screenBuffer[i * LCD_WIDTH];
   }
+#endif
 
   FRToSSPI::init();
   FRToSSPI::sendCmdChain(lcdInitCmds, sizeof(lcdInitCmds) / sizeof(*lcdInitCmds));
@@ -462,6 +464,23 @@ void LCD::refreshColor() {
     SPI_CLASS::fastSend(colRGB, sizeof(colRGB));
   }
 }
+
+#ifdef EMBER_UI
+void LCD::flush4bpp(const uint8_t *frame, const uint16_t *palette16) {
+  // Same column-major scan as refreshColor()
+  static uint8_t column[LCD_HEIGHT * 2];
+  setDrawingWindow(0, 0, LCD_WIDTH, LCD_HEIGHT);
+  for (uint16_t x = 0; x < LCD_WIDTH; x++) {
+    for (uint16_t y = 0; y < LCD_HEIGHT; y++) {
+      const uint8_t  pair = frame[y * (LCD_WIDTH / 2) + x / 2];
+      const uint16_t rgb  = palette16[(x & 1) ? pair >> 4 : pair & 0x0F]; // sent as is: inverting showed a negative on real HS-02A
+      column[y * 2]       = (uint8_t)(rgb >> 8);
+      column[y * 2 + 1]   = (uint8_t)(rgb & 0xFF);
+    }
+    SPI_CLASS::fastSend(column, sizeof(column));
+  }
+}
+#endif
 
 void LCD::fillRect2bpp(uint8_t x0, uint8_t y0, uint8_t w, uint8_t h, uint8_t colorIndex) {
   for (uint8_t y = y0; y < y0 + h && y < LCD_HEIGHT; y++) {

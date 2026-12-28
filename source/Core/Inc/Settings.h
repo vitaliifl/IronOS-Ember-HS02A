@@ -16,6 +16,8 @@
 #ifdef MODEL_Pinecilv2
 // Required settings reset for PR #1916
 #define SETTINGSVERSION (0x55AB) // This number is frozen, do not edit
+#elif defined(EMBER_UI)
+#define SETTINGSVERSION (0x55E1) // Ember has its own defaults, start clean over other builds
 #else
 #define SETTINGSVERSION (0x55AA) // This number is frozen, do not edit
 #endif
@@ -77,8 +79,24 @@ enum SettingsOptions {
   HallEffectSleepTime            = 53, // Seconds (/5) timeout to sleep when hall effect over threshold
   SolderingTipType               = 54, // Selecting the type of soldering tip fitted
   ReverseButtonSettings          = 55, // Change the A and B button assigment in Settings menu
+#ifdef EMBER_UI
+  EmberPreset1      = 56, // Quick temperatures, C
+  EmberPreset2      = 57,
+  EmberPreset3      = 58,
+  EmberPresetActive = 59, // 0-2
+  EmberPDVoltage    = 60, // 0-3: 9, 12, 15, 20 V
+  EmberVolume       = 61, // 0-10
+  EmberLanguage     = 62, // 0 Ukrainian, 1 English
+  EmberSleepMin     = 63, // Minutes, 0 off
+  EmberOffMin       = 64, // Minutes, 0 off
+  EmberCal1         = 65, // What a thermometer shows at 150, 250 and 350 C
+  EmberCal2         = 66,
+  EmberCal3         = 67,
+  SettingsOptionsLength = 68, // End marker
+#else
   //
   SettingsOptionsLength = 56, // End marker
+#endif
 };
 
 typedef enum {

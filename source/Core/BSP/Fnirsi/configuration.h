@@ -58,8 +58,8 @@
  * OLED Orientation
  *
  */
-#define ORIENTATION_MODE           2 // 0: Right 1:Left 2:Automatic - Default Automatic
-#define MAX_ORIENTATION_MODE       2 // Up to auto
+#define ORIENTATION_MODE           0 // Ember: 0 right hand, 1 left hand
+#define MAX_ORIENTATION_MODE       1
 #define REVERSE_BUTTON_TEMP_CHANGE 0 // 0:Default 1:Reverse - Reverse the plus and minus button assigment for temperature change
 
 /**
@@ -67,10 +67,10 @@
  * Range 0 - 127; however, thee is no noticable increase over 100.
  */
 #define MIN_BRIGHTNESS     1    // Min LCD brightness selectable
-#define MAX_BRIGHTNESS     105  // Max LCD brightness selectable
+#define MAX_BRIGHTNESS     10 // Ember keeps a 1-10 level, see brightnessDuty()
 
-#define BRIGHTNESS_STEP    13   // LCD brightness increment
-#define DEFAULT_BRIGHTNESS 105  // default LCD brightness
+#define BRIGHTNESS_STEP    1
+#define DEFAULT_BRIGHTNESS 10
 
 /**
  * Buzzer (annoying)
@@ -87,7 +87,7 @@
 /**
  * Temp change settings
  */
-#define TEMP_CHANGE_SHORT_STEP     1  // Default temp change short step +1
+#define TEMP_CHANGE_SHORT_STEP     5  // Same as the stock firmware
 #define TEMP_CHANGE_LONG_STEP      10 // Default temp change long step +10
 #define TEMP_CHANGE_SHORT_STEP_MAX 50 // Temp change short step MAX value
 #define TEMP_CHANGE_LONG_STEP_MAX  90 // Temp change long step MAX value
@@ -98,7 +98,7 @@
 #define POWER_PULSE_WAIT_MAX     9   // 9*2.5s = 22.5 seconds
 #define POWER_PULSE_DURATION_MAX 9   // 9*250ms = 2.25 seconds
 
-#define POWER_PULSE_DEFAULT 5
+#define POWER_PULSE_DEFAULT 0 // Never feed the tip while the interface says it is off
 #define POWER_PULSE_WAIT_DEFAULT     4 // Default rate of the power pulse: 4*2500 = 10000 ms = 10 s
 #define POWER_PULSE_DURATION_DEFAULT 1 // Default duration of the power pulse: 1*250 = 250 ms
 
@@ -143,9 +143,14 @@
 #define I2C_SOFT_BUS_1
 #define ACCEL_I2CBB1
 #define ACCEL_KXTJ3
+#define ACCEL_MSA // newer boards carry an MSA311
+#define ACCEL_SC7
+#define ACCEL_LIS
+#define EMBER_UI
+#define EMBER_LOG_PAGE (0x08000000 + (122 * 1024)) // small append-only log, the mono boot logo page is unused
 
 #define MIN_CALIBRATION_OFFSET 100 // Min value for calibration
-#define SOLDERING_TEMP         320 // Default soldering temp is 320.0 °C
+#define SOLDERING_TEMP         300 // Equal to preset 1
 #define MAX_TEMP_C             450 // Max soldering temp selectable °C
 #define MAX_TEMP_F             850 // Max soldering temp selectable °F
 #define MIN_TEMP_C             10  // Min soldering temp selectable °C
@@ -158,12 +163,12 @@
 
 #define VOLTAGE_DIV        540 // 540 - Default divider from schematic
 #define CALIBRATION_OFFSET 900 // 900 - Default adc offset in uV
-#define POWER_LIMIT        60  // 60 watts default limit
+#define POWER_LIMIT        65  // Stock default: 65 % of 100 W
 
 #define USB_PD_VMAX        20 // Maximum voltage for PD to negotiate
 #define MAX_POWER_LIMIT    100
 #define POWER_LIMIT_STEPS  5
-#define OP_AMP_GAIN_STAGE  57
+#define OP_AMP_GAIN_STAGE  52 // measured on a 02A_V0.1 board: 1 + 51k / 1k
 
 #define HARDWARE_MAX_WATTAGE_X10 1000    // 100W
 

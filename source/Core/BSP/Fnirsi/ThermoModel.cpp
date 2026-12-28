@@ -9,6 +9,9 @@
 #include "Types.h"
 #include "Utils.hpp"
 #include "configuration.h"
+#ifdef EMBER_UI
+#include "EmberUI.hpp"
+#endif
 
 extern uint16_t tipSenseResistancex10Ohms;
 
@@ -107,7 +110,18 @@ bool hs02GetFactoryTipCal(uint32_t &a140, uint32_t &a240, uint32_t &a340) {
   return factoryCalValid;
 }
 
+#ifdef EMBER_UI
+static TemperatureType_t modelTempCx10(uint32_t tipuVDelta);
+// The user's three-point correction applies to the absolute temperature
 TemperatureType_t TipThermoModel::convertuVToDegCx10(uint32_t tipuVDelta) {
+  const int32_t handle   = getHandleTemperature(0);
+  const int32_t absolute = Ember::correctTempCx10((int32_t)modelTempCx10(tipuVDelta) + handle);
+  return absolute > handle ? absolute - handle : 0;
+}
+static TemperatureType_t modelTempCx10(uint32_t tipuVDelta) {
+#else
+TemperatureType_t TipThermoModel::convertuVToDegCx10(uint32_t tipuVDelta) {
+#endif
   if (!factoryCalChecked) {
     loadFactoryCal();
   }

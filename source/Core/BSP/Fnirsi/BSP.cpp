@@ -1,6 +1,7 @@
 // BSP mapping functions
 
 #include "BSP.h"
+#include "n32l40x_adc.h"
 #include "n32l40x_gpio.h"
 #include "n32l40x_wwdg.h"
 // #include "BootLogo.h"
@@ -104,11 +105,44 @@ static void switchToFastPWM(void) {
   TIM4->PSC    = 3999; // 8kHz -> 125uS per tick
 }
 
+#ifdef EMBER_UI
+extern "C" uint32_t emberLogLast(void);
+extern "C" void     emberLogWrite(uint8_t type, uint8_t value);
+uint32_t            hs02LogLast() { return emberLogLast(); }
+void                hs02LogWrite(uint8_t type, uint8_t value) { emberLogWrite(type, value); }
+
+volatile bool hs02ShortFlag = false; // set in ADC_IRQHandler, blocks the heater until cleared
+
+bool hs02ShortLatched() { return hs02ShortFlag; }
+void hs02ClearShort() {
+  hs02ShortFlag = false;
+  ADC_ClearIntPendingBit(ADC, ADC_INT_AWD);
+  ADC_ConfigInt(ADC, ADC_INT_AWD, ENABLE);
+}
+
+// CH224K level inputs, CFG1 is tied low: 9 V = 00, 12 V = 01, 15 V = 11, 20 V = 10 (CFG2, CFG3)
+void hs02SetPDVoltage(uint8_t index) {
+  GPIO_WriteBit(CH224_CFG_Port, CH224_CFG2_Pin, index >= 2 ? Bit_SET : Bit_RESET);
+  GPIO_WriteBit(CH224_CFG_Port, CH224_CFG3_Pin, (index == 1 || index == 2) ? Bit_SET : Bit_RESET);
+}
+
+static uint8_t buzzerDuty = 0;
+void           hs02SetBuzzerVolume(uint8_t level) {
+  static const uint8_t duty[11] = {0, 1, 2, 3, 4, 6, 8, 10, 13, 16, 19}; // 19 of 128 is the sane maximum, see below
+  buzzerDuty                    = duty[level > 10 ? 10 : level];
+}
+#endif
+
 void setTipPWM(const uint16_t pulse, const bool shouldUseFastModePWM) {
   PWMSafetyTimer = 20; // This is decremented in the handler for PWM so that the tip pwm is
                        // disabled if the PID task is not scheduled often enough.
 
   uint16_t scaledPWM = (uint16_t)pulse * TIM1->AR / TIM4->CCDAT4; // We need to scale pulse from powerPWM to TIM1 period (394 -> 127)
+#ifdef EMBER_UI
+  if (hs02ShortFlag) {
+    scaledPWM = 0;
+  }
+#endif
   pendingPWM         = scaledPWM;
 }
 
@@ -189,7 +223,11 @@ void setBuzzer(bool on) {
   // 63 = 50% duty cycle -> too lound and too much current
   // 20 = 16% duty cycle -> max reasonable
   static_assert(BUZZER_VOLUME < 20);
+#ifdef EMBER_UI
+  TIM_SetCmp1(TIM2, on ? buzzerDuty : 0);
+#else
   TIM_SetCmp1(TIM2, on ? BUZZER_VOLUME : 0);
+#endif
 }
 
 #ifdef TIP_RESISTANCE_SENSE_Pin
