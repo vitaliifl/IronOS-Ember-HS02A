@@ -29,6 +29,29 @@ Open-source firmware for the FNIRSI HS-02A soldering iron with a new colour inte
 
 *The photos show a real HS-02A. The flat screen sheets are rendered from the interface code, and their values are examples.*
 
+## Stock firmware and Ember
+
+Based on the [HS-02 stock firmware manual](https://storage.eleshop.eu/files/HS-02-_Manual.pdf); newer stock versions may differ. "—" means the manual does not describe the feature.
+
+| Feature | Stock | Ember 0.5 |
+|---|---|---|
+| 100–450 °C, 3 presets, 1–50° step | yes | yes |
+| PD voltage 9 / 12 / 15 / 20 V | yes | yes |
+| Power limit | 10–100 % | 10–100 W |
+| Charger auto-tune | yes | yes |
+| Sleep and auto-off | yes | yes, plus motion sensitivity 1–9 |
+| Three-point calibration | yes | yes, separate for 4 tips |
+| Hand, °C/°F, volume, brightness, factory reset | yes | yes |
+| Ukrainian language | — | yes |
+| Boost with a time limit | — | yes |
+| Graph, Wh statistics, service screen | — | yes |
+| Tip resistance check | — | yes |
+| Low voltage protection | warning below 9 V | heating switched off |
+| Drop, hot handle, above 23 V, stuck MOSFET, shorted tip protections | — | yes (all but drop tested in simulation only) |
+| Weak charger mode (less power when voltage sags) | — | yes |
+| Open source | — | yes, GPLv3 |
+| Support and warranty | from the manufacturer | none promised |
+
 ## Installing
 
 Download `HS02_EN_firmware.bin` from [Releases](../../releases). **Do not rename it**, the bootloader ignores any other name.
