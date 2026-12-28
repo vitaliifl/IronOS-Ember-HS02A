@@ -1,11 +1,11 @@
-# Ember for FNIRSI HS-02A (beta)
+# Ember for FNIRSI HS-02A
 
 **[Українською](README.uk.md)**
 
 Open-source firmware for the FNIRSI HS-02A soldering iron with a new colour interface in Ukrainian and English, built on [bugparty/IronOS](https://github.com/bugparty/IronOS).
 
 > ## Read before installing
-> - This is a **beta** release. It behaves very well on the author's own iron, but that does not guarantee the same on yours.
+> - It behaves very well on the author's own iron, but that does not guarantee the same on yours.
 > - The author may or may not maintain it. No support is promised.
 > - **The author accepts no responsibility for installing or using it.** It comes without any warranty. Any damage to the iron, charger, workpiece, property or health is at your own risk.
 > - A soldering iron is a heater. Do not leave it powered unattended.
