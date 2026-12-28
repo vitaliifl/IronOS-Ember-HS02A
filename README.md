@@ -64,6 +64,7 @@ Flashing has been done successfully from Windows. To go back, flash the stock fi
 | Overheat (new) | reading above 490 °C for about 1.2 s | heater off; unplug the power |
 | Not heating (new check) | full heating for 8 s while still below 120 °C with almost no rise, or the thermal runaway counter | heater off |
 | No tip (new screen) | tip not detected | heating stops; returns to Ready when inserted |
+| Drop (new in 0.4) | near weightlessness for 0.11 s followed by an impact, or for 0.22 s without one | heater off; check the tip, then OK. Moving the iron does not restart heating |
 | Low voltage (new) | below 7.5 V on the 9 V setting, below 9 V otherwise | heater off |
 | Charger dropout (new) | power vanished in the middle of heating | after restart, offers to lower the power limit |
 | Frozen interface (new) | interface not updated for 2 s | heater off |

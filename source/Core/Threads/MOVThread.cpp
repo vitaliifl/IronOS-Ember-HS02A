@@ -52,6 +52,8 @@ uint8_t             accelInit        = 0;
 volatile TickType_t lastMovementTime = 0;
 // Order matters for probe order, some Acceleromters do NOT like bad reads; and we have a bunch of overlap of addresses
 #ifdef EMBER_UI
+#include "DropDetector.hpp"
+volatile bool hs02Dropped = false; // set here, cleared by the interface
 uint8_t hs02UnknownI2C = 0; // first address answering on the bus when no driver matched
 #endif
 
@@ -274,6 +276,20 @@ void startMOVTask(void const *argument __unused) {
 
 #endif
 
+#ifdef EMBER_UI
+    // The movement filter keeps its 50 ms pace, drops are looked for every 10 ms in between
+    static Ember::DropDetector drop;
+    for (uint8_t i = 0; i < 5; i++) {
+      vTaskDelay(MOV_POLL_DELAY / 5);
+      if (DetectedAccelerometerVersion == AccelType::KXTJ3 || DetectedAccelerometerVersion == AccelType::MSA) {
+        readAccelerometer(tx, ty, tz, rotation);
+        if (drop.update(xTaskGetTickCount() * portTICK_PERIOD_MS, tx, ty, tz, 4096)) {
+          hs02Dropped = true;
+        }
+      }
+    }
+#else
     vTaskDelay(MOV_POLL_DELAY);
+#endif
   }
 }

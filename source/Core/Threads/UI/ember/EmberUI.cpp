@@ -18,6 +18,7 @@
 
 extern uint8_t heaterThermalRunawayCounter;
 extern uint8_t hs02UnknownI2C;
+extern volatile bool     hs02Dropped;
 // Provided by the HS-02 BSP
 void     hs02SetPDVoltage(uint8_t index);
 void     hs02SetBuzzerVolume(uint8_t level);
@@ -441,7 +442,7 @@ static void drawList() {
       if (i == 1) {
         sensorStr(value);
       } else {
-        value.add(i == 0 ? "Ember 0.3" : "HS-02A");
+        value.add(i == 0 ? "Ember 0.4" : "HS-02A");
       }
     } else if (s.cat < 0) {
       name = catName(idx);
@@ -606,6 +607,9 @@ void draw() {
     break;
   case Mode::Overload:
     drawMessage(1, fault, T("Блок не витягнув", "Charger gave up"), T("Живлення зникало", "The power dropped out"), T("OK: зменшити ліміт", "OK: lower the limit"));
+    break;
+  case Mode::Dropped:
+    drawMessage(2, fault, T("Паяльник впав", "Iron dropped"), off, T("Перевір жало. OK далі", "Check the tip. OK next"), true);
     break;
   }
 }
@@ -826,6 +830,7 @@ static void okShort() {
     return;
   case Mode::LowV:
   case Mode::NoHeat:
+  case Mode::Dropped:
     return go(Mode::Standby);
   default:
     return;
@@ -990,6 +995,13 @@ static void protect() {
   }
   if (s.mode == Mode::Short || s.mode == Mode::Over) {
     return;
+  }
+  if (hs02Dropped) {
+    hs02Dropped = false;
+    // Also shown when idle, so it can be tried with a cold tip
+    if (heating(s.mode) || s.mode == Mode::Boost || s.mode == Mode::Adapt || s.mode == Mode::Standby) {
+      return go(Mode::Dropped);
+    }
   }
   if (overFrames >= 30) { // pulling a tip out sweeps through these values for up to half a second
     return go(Mode::Over);

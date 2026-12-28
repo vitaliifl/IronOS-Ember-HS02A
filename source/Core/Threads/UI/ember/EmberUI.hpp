@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 namespace Ember {
-enum class Mode : uint8_t { Boot, Standby, Work, Boost, Sleep, Menu, Edit, Calib, CalDone, AdaptAsk, Adapt, Adapted, Reset, About, NoTip, LowV, Short, Over, NoHeat, Overload };
+enum class Mode : uint8_t { Boot, Standby, Work, Boost, Sleep, Menu, Edit, Calib, CalDone, AdaptAsk, Adapt, Adapted, Reset, About, NoTip, LowV, Short, Over, NoHeat, Overload, Dropped };
 enum Item : uint8_t { P0, P1, P2, BOOST, STEP, CALIB, VOLT, LIMIT, ADAPT, SLEEPMIN, OFFMIN, SLEEPT, LANG, HAND, UNIT, VOL, BRIGHT, RESET, ABOUT };
 
 struct State {

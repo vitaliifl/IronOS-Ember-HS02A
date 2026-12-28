@@ -2,6 +2,10 @@
 //   tools/ember/run.sh  ->  tools/ember/out/*.ppm and a pass/fail list
 #include "BSP.h"
 #include "Buttons.hpp"
+#include "DropDetector.hpp"
+#include <cmath>
+#undef INFINITY // Settings.h has an item with this name
+#include <functional>
 #include "EmberUI.hpp"
 #include "LCD.hpp"
 #include "Settings.h"
@@ -30,6 +34,7 @@ volatile TickType_t lastMovementTime = 0;
 volatile AccelType DetectedAccelerometerVersion = AccelType::KXTJ3;
 bool               settingsWereReset = false;
 uint8_t            hs02UnknownI2C    = 0;
+volatile bool      hs02Dropped       = false;
 volatile TemperatureType_t currentTempTargetDegC = 0;
 uint8_t            heaterThermalRunawayCounter = 0;
 expMovingAverage<uint32_t, wattHistoryFilter> x10WattHistory;
@@ -113,8 +118,8 @@ static void gallery() {
   for (int k = 0; k <= BRIGHT; k++) if (k != CALIB && k != ADAPT) put(n(("09_edit" + std::string(k < 10 ? "0" : "") + std::to_string(k)).c_str()), M::Edit, 0, 0, (Item)k);
   setSettingValue(EmberOffMin, 0); put(n("09_editoff"), M::Edit, 0, 0, OFFMIN); setSettingValue(EmberOffMin, 30);
   setSettingValue(PowerLimit, 100); put(n("09_edit100"), M::Edit, 0, 0, LIMIT); setSettingValue(PowerLimit, 65);
-  const char *rest[] = {"10_calib", "11_caldone", "12_adaptask", "13_adapt", "14_adapted", "15_reset", "16_about", "17_notip", "18_lowv", "19_short", "20_over", "21_noheat", "22_overload"};
-  for (int i = 0; i < 13; i++) { s = State(); s.mode = (M)((int)M::Calib + i); s.cur = 250; s.cal = 1; s.meas = 268; s.adaptW = 47; s.voltsX10 = 84; shot(n(rest[i])); }
+  const char *rest[] = {"10_calib", "11_caldone", "12_adaptask", "13_adapt", "14_adapted", "15_reset", "16_about", "17_notip", "18_lowv", "19_short", "20_over", "21_noheat", "22_overload", "24_dropped"};
+  for (int i = 0; i < 14; i++) { s = State(); s.mode = (M)((int)M::Calib + i); s.cur = 250; s.cal = 1; s.meas = 268; s.adaptW = 47; s.voltsX10 = 84; shot(n(rest[i])); }
   setSettingValue(TemperatureInF, 1); s = State(); s.mode = M::Work; s.cur = 450; setSettingValue(SolderingTemp, 450); s.watts = 100; shot(n("23_fahrenheit"));
   setSettingValue(TemperatureInF, 0); setSettingValue(SolderingTemp, 300);
   s = keep;
@@ -195,6 +200,28 @@ int main(int c, char **v) {
   setSettingValue(EmberPDVoltage, 0); vX10 = 86; secs(1); CHECK(s.mode == M::Standby); vX10 = 200; setSettingValue(EmberPDVoltage, 3);
   tip = 25; dead = true; secs(3); tap(OK); secs(10); CHECK(s.mode == M::NoHeat && currentTempTargetDegC == 0); dead = false; tap(OK); CHECK(s.mode == M::Standby);
   tap(OK); dead = true; tip = 600; secs(0.5); CHECK(s.mode == M::Work); secs(1.5); CHECK(s.mode == M::Over); tap(OK); hold(OK); CHECK(s.mode == M::Over && currentTempTargetDegC == 0); dead = false; tip = 25; boot();
+
+  // drops
+  for (int m = 0; m < 4; m++) {
+    if (m) tap(OK);
+    if (m == 2) { keysDown = PL; secs(1); CHECK(s.mode == M::Boost); }
+    if (m == 3) { hold(MI); secs(5); lastMovementTime = tick; CHECK(s.mode == M::Sleep); }
+    hs02Dropped = true; step(); CHECK(s.mode == M::Dropped && currentTempTargetDegC == 0);
+    keysDown = 0; lastMovementTime = tick; secs(3); CHECK(s.mode == M::Dropped && currentTempTargetDegC == 0); // moving it does not restart heating
+    tap(OK); CHECK(s.mode == M::Standby && currentTempTargetDegC == 0);
+  }
+  hold(OK); hs02Dropped = true; step(); CHECK(s.mode == M::Menu && !hs02Dropped); hold(OK); CHECK(s.mode == M::Standby);
+  {
+    // Vertical force in g over time, sampled every 11 ms with some noise
+    auto run = [](std::function<double(double)> f, double T) { DropDetector d; int n = 0; for (double t = 0; t < T; t += 11) { const double a = f(t); n += d.update(1000 + t, (int)(120 * sin(t)), (int)(4096 * a * 0.6), (int)(4096 * a * 0.8) + 40, 4096); } return n; };
+    auto fall = [](double cm, double rest) { const double ms = sqrt(2 * cm / 981) * 1000; return [=](double t) { return t < 300 ? 1.0 : t < 300 + ms ? rest : t < 320 + ms ? 2.0 : 1.0; }; };
+    for (int cm : {10, 20, 40, 75, 100}) { const int n = run(fall(cm, 0.05), 1500); printf("     fall %d cm: %d\n", cm, n); CHECK(n == 1); }
+    CHECK(run(fall(75, 0.3), 1500) == 1);  // held back by the cable
+    CHECK(run(fall(3, 0.05), 1500) == 0);  // put down carelessly
+    CHECK(run([](double) { return 1.0; }, 60000) == 0);
+    for (double g : {0.3, 0.6, 0.9}) for (double hz : {1.0, 2.0, 4.0, 8.0}) if (g < 0.9 || hz > 2) CHECK(run([=](double t) { return 1 + g * sin(t / 1000 * hz * 6.2832); }, 20000) == 0); // waving it about; slow swings of 0.9 g are close to a real fall and do trigger
+    DropDetector d; int n = 0; for (int t = 0; t < 5000; t += 11) n += d.update(t, -1, -1, -1, 4096) + d.update(t, 0, 0, 0, 4096); CHECK(n == 0); // sensor stopped answering
+  }
 
   // charger test and power loss
   CHECK(s.mode == M::Standby); open(1, 2); CHECK(s.mode == M::AdaptAsk); tap(OK); double top = 0; for (int i = 0; i < 20 * 25; i++) { step(); top = tip > top ? tip : top; }

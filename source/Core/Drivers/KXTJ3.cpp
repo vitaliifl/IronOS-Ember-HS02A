@@ -15,7 +15,11 @@ bool KXTJ3::detect() { return (ACCEL_I2C_CLASS::probe(KXTJ3_I2C_ADDRESS) && (ACC
 
 static const ACCEL_I2C_CLASS::I2C_REG i2c_registers[] = {
     {    KXTJ3_REG_CTRL_REG1, 0x00, 0}, // disable mode
+#ifdef EMBER_UI
+    {KXTJ3_REG_DATA_CTRL_REG, 0x03, 0}, // 100 Hz output data rate, drop detection needs it
+#else
     {KXTJ3_REG_DATA_CTRL_REG, 0x02, 0}, // 50 Hz output data rate
+#endif
     {    KXTJ3_REG_CTRL_REG1, 0xC0, 0}, // enabled mode, +/-2G range
 };
 
