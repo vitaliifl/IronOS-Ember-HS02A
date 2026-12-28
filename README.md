@@ -20,6 +20,8 @@ Open-source firmware for the FNIRSI HS-02A soldering iron with a new colour inte
 
 ![Calibration, auto-tune and protections](docs/ember/service_en.png)
 
+![Graph, statistics, tip check and service screen](docs/ember/tools_en.png)
+
 <details><summary>Menus</summary>
 
 ![Menus](docs/ember/menu_en.png)
@@ -38,6 +40,17 @@ Download `HS02_EN_firmware.bin` from [Releases](../../releases). **Do not rename
 5. If the old firmware still starts, repeat.
 
 Flashing has been done successfully from Windows. To go back, flash the stock file the same way. Settings are reset on the first start, and you are asked to pick a language. HS-02A only.
+
+## New in 0.5
+
+- **Motion sensitivity** 1–9 (Sleep menu). Tap the table while editing and the screen shows whether the iron notices.
+- **4 tip profiles**, each with its own three-point calibration (Soldering → Tip). Your old calibration stays with tip 1.
+- **Tip check**: heater resistance (Soldering → Tip check, tip no warmer than 60 °C). The "+" arrow saves the value as a reference. Within ±5 % of it the tip reads as normal, within ±10 % as changed, beyond that as high or low. The absolute ohms have not been compared with a meter, so compare against your own reference.
+- **Service screen** (System → Service): voltage, current, watts, tip and handle temperature, accelerometer. OK toggles heating, hold OK to leave.
+- **Graph** of temperature and power as an alternative main screen (System → Screen).
+- **Statistics**: soldering time and Wh since power-on and in total. The since power-on values also show on the main screen.
+- **Weak charger** (Power menu, off by default): lowers the power when the voltage sags under load.
+- **Boost limit** (60 s by default) and three new protections, see the table below.
 
 ## What is changed compared with bugparty/IronOS
 
@@ -68,11 +81,15 @@ Flashing has been done successfully from Windows. To go back, flash the stock fi
 | Low voltage (new) | below 7.5 V on the 9 V setting, below 9 V otherwise | heater off |
 | Charger dropout (new) | power vanished in the middle of heating | after restart, offers to lower the power limit |
 | Frozen interface (new) | interface not updated for 2 s | heater off |
+| Stuck MOSFET (new in 0.5) | more than 1.5 A with heating off, or the tip heats by itself | alarm asking to unplug, 9 V requested. The firmware cannot break the circuit |
+| Hot handle (new in 0.5) | processor in the handle at 75 °C or more | heater off |
+| Input too high (new in 0.5) | above 23 V | heater off |
+| Boost limit (new in 0.5) | boost longer than the set time, 60 s by default | back to the normal temperature |
 | Sleep and auto-off | no movement or button presses | lower temperature, then off |
 | Menu timeout | 1 minute without buttons | back to Ready, unsaved edit is cancelled |
 | From IronOS | PWM safety timer, hardware watchdog, 450 °C cap, gentle 5 °C/s ramp above 350 °C | |
 
-**The shorted tip protection has not been tested on a real short. Do not test it on purpose.**
+**The shorted tip, stuck MOSFET, hot handle and input too high protections have only been tested in simulation. Do not test them on purpose.**
 
 ## Buttons
 
@@ -86,7 +103,7 @@ Left and right are the two arrow buttons. A "hold" is about half a second.
 | Menu | open | back | up / down the list | both: home screen |
 | Editing a value | save | cancel | change | |
 
-Boost lasts while the right button is held.
+Boost lasts while the right button is held, but no longer than the boost limit.
 
 ## Screens
 
@@ -101,19 +118,26 @@ Boost lasts while the right button is held.
 |---|---|---|---|
 | Soldering | Presets 1 / 2 / 3 | 100–450 °C | 300 / 330 / 360 |
 | | Boost | 250–450 °C or off | 420 |
+| | Boost limit | 10–120 s or off | 60 s |
 | | Step | 1–50 ° | 5 |
+| | Tip | 1–4 | 1 |
+| | Tip check | | |
 | | Calibration | see below | |
 | Power | PD voltage | 9, 12, 15, 20 V | 20 V |
 | | Power limit | 10–100 W | 65 W |
 | | Auto-tune | see below | |
+| | Weak charger | yes, no | no |
 | Sleep | Sleep after | 1–60 min or off | 30 |
 | | Turn off after (counted in sleep) | 1–60 min or off | 30 |
 | | Sleep temperature | 100–200 °C | 150 |
+| | Motion sense | 1–9 | 7 |
 | System | Language | Ukrainian, English | Ukrainian |
 | | Hand | right, left | right |
 | | Units | °C, °F | °C |
 | | Sound | 1–10 or off | 5 |
 | | Brightness | 1–10 | 10 |
+| | Screen | normal, graph | normal |
+| | Statistics, Service | | |
 | | Factory reset, About | | |
 
 Change the PD voltage with a cold tip, and only to what your power supply can deliver.
@@ -136,7 +160,7 @@ Finds how much your charger can give. Start with a cold tip and do not touch it.
 
 ## Not yet verified on hardware
 
-Shorted tip detection and MSA311 support (the author has no iron with this sensor).
+Shorted tip, stuck MOSFET, hot handle and input too high protections, the absolute accuracy of the tip resistance reading, and MSA311 support (the author has no iron with this sensor).
 
 ## Build
 
