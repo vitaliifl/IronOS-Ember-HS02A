@@ -10,5 +10,4 @@ A three-button colour interface for the FNIRSI HS-02A, on top of the bugparty/Ir
 Build: `cd source && make model=HS02 firmware-EN`, then flash `Hexfile/HS02_EN_firmware.bin`.
 `EMBER_UI` in `BSP/Fnirsi/configuration.h` switches back to the original interface.
 
-Not verified on hardware yet: PD voltage switching, shorted tip detection, the charger test,
-MSA311 accelerometer support.
+Not verified on hardware yet: shorted tip detection, MSA311 accelerometer support.

@@ -135,7 +135,7 @@ Finds how much your charger can give. Start with a cold tip and do not touch it.
 
 ## Not yet verified on hardware
 
-Shorted tip detection, PD voltage switching, charger auto-tune, MSA311 support.
+Shorted tip detection and MSA311 support (the author has no iron with this sensor).
 
 ## Build
 
